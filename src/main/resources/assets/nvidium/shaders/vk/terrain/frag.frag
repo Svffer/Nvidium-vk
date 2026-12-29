@@ -1,5 +1,5 @@
 #version 460
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 
 #ifdef USE_NV_FRAGMENT_SHADER_BARYCENTRIC
 #extension GL_EXT_fragment_shader_barycentric : require
@@ -7,18 +7,22 @@
 #endif
 
 layout(set = 0, binding = 0) uniform sampler2D tex_diffuse;
+#ifndef OIT_ALPHA_ONLY
 layout(set = 0, binding = 1) uniform sampler2D tex_light;
+#endif
 
-#moj_import <nvidium:vk/scene.glsl>
-#moj_import <nvidium:terrain/vertex_format/vertex_format.glsl>
+#import <nvidium:vk/scene.glsl>
+#import <nvidium:terrain/vertex_format/vertex_format.glsl>
+#import <minecraft:include/oit.glsl>
 
 #ifdef RENDER_FOG
 #define USE_FOG
-#moj_import <sodium:include/fog.glsl>
+#import <sodium:include/fog.glsl>
 #endif
 
-
-layout(location = 0) out vec4 colour;
+#ifndef OIT_ALPHA_ONLY
+layout(location = 0) out vec4 fragColour;
+#endif
 #ifndef USE_NV_FRAGMENT_SHADER_BARYCENTRIC
 layout(location = 1) in Interpolants {
     #ifdef RENDER_FOG
@@ -73,7 +77,7 @@ vec4 sampleNearest(vec2 uv, vec2 du, vec2 dv, vec2 texelScreenSize) {
 vec4 sampleRGSS(vec2 uv, vec2 du, vec2 dv, vec2 texelScreenSize) {
     float maxTexelSize = max(texelScreenSize.x, texelScreenSize.y);
 
-    float minPixelSize = min(texelSize.x, texelSize.y);
+    float minPixelSize = min(float(texelSize.x), float(texelSize.y));
 
     float transitionStart = minPixelSize * 1.0;
     float transitionEnd = minPixelSize * 2.0;
@@ -130,12 +134,15 @@ void main() {
         vec2 dv = dFdy(uv);
     #endif
         vec2 texelScreenSize = sqrt(du * du + dv * dv);
-        colour = useRGSS() ? sampleRGSS(uv, du, dv, texelScreenSize) : sampleNearest(uv, du, dv, texelScreenSize);
+        vec4 colour = useRGSS() ? sampleRGSS(uv, du, dv, texelScreenSize) : sampleNearest(uv, du, dv, texelScreenSize);
 
-    uint alphaCutoff = rawVertexAlphaCutoff(V0);
-    if (colour.a < getVertexAlphaCutoff(alphaCutoff)) {
+    if (colour.a < ALPHA_CUTOUT) {
         discard;
     }
+
+    #ifdef OIT_ALPHA_ONLY
+        executeAlphaOnlyPhase(gl_FragCoord.z, colour.a);
+    #else
 
     #ifdef USE_NV_FRAGMENT_SHADER_BARYCENTRIC
         computeOutputColour(colour.rgb);
@@ -145,5 +152,12 @@ void main() {
 
     #ifdef RENDER_FOG
         applyFog(colour);
+    #endif
+
+    #ifdef OIT_ACCUMULATE
+        colour = sampleColorForAccumulation(colour);
+    #endif
+
+        fragColour = colour;
     #endif
 }

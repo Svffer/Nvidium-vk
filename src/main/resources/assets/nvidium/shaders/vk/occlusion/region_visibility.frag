@@ -1,8 +1,8 @@
 #version 460
 // Fragment stage of region_raster and queries_region: any surviving fragment marks the region visible.
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 
-#moj_import <nvidium:vk/scene.glsl>
+#import <nvidium:vk/scene.glsl>
 layout(early_fragment_tests) in;
 
 #ifdef DEBUG

@@ -1,8 +1,8 @@
 package me.cortex.nvidium.mixin.minecraft.gl;
 
-import com.mojang.blaze3d.opengl.GlDevice;
-import com.mojang.blaze3d.shaders.GpuDebugOptions;
-import com.mojang.blaze3d.shaders.ShaderSource;
+import com.mojang.renderpearl.api.device.GpuDebugOptions;
+import com.mojang.renderpearl.backend.opengl.GlBackend;
+import com.mojang.renderpearl.backend.opengl.GlDevice;
 import me.cortex.nvidium.Nvidium;
 import me.cortex.nvidium.backend.gl.GlRenderBackend;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,8 +20,7 @@ public class MixinGlDevice {
                             target = "Lorg/lwjgl/opengl/GL;createCapabilities()Lorg/lwjgl/opengl/GLCapabilities;",
                             shift = At.Shift.AFTER),
             remap = false)
-    private void init(
-            long windowHandle, ShaderSource defaultShaderSource, GpuDebugOptions debugOptions, CallbackInfo ci) {
+    private void init(GlBackend glBackend, GpuDebugOptions debugOptions, CallbackInfo ci) {
         Nvidium.initBackend(GlRenderBackend.tryCreate());
     }
 }

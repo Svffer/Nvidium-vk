@@ -1,49 +1,38 @@
 package me.cortex.nvidium.mixin.minecraft.vk;
 
-import com.mojang.blaze3d.shaders.GpuDebugOptions;
-import com.mojang.blaze3d.shaders.ShaderSource;
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.vulkan.VulkanBackend;
-import com.mojang.blaze3d.vulkan.VulkanPhysicalDevice;
-import com.mojang.blaze3d.vulkan.init.VulkanFeature;
-import java.util.Collection;
-import java.util.Set;
+import com.mojang.renderpearl.api.device.GpuDebugOptions;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanBackend;
+import com.mojang.renderpearl.backend.vulkan.VulkanPhysicalDevice;
+import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
 import me.cortex.nvidium.backend.vk.VkDeviceBootstrap;
-import org.lwjgl.vulkan.VkDevice;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Device bootstrap. The private static {@code createDevice(Collection, VulkanPhysicalDevice, Set)}
- * receives the mutable extension and feature sets that go straight into {@code VkDeviceCreateInfo}
- * (the Vulkan frame-protocol notes), so adding to them at its head is all that is needed.
+ * Device bootstrap. The private static {@code createDevice(FeatureSet, VulkanPhysicalDevice)} turns its
+ * feature set into {@code VkDeviceCreateInfo}, so handing it a larger set is all that is needed.
  */
 @Mixin(VulkanBackend.class)
 public class MixinVulkanBackend {
-    @Inject(
+    @ModifyVariable(
             method =
-                    "createDevice(Ljava/util/Collection;Lcom/mojang/blaze3d/vulkan/VulkanPhysicalDevice;Ljava/util/Set;)Lorg/lwjgl/vulkan/VkDevice;",
-            at = @At("HEAD"))
-    private static void nvidium$extendDeviceCreation(
-            Collection<String> deviceExtensions,
-            VulkanPhysicalDevice physicalDevice,
-            Set<VulkanFeature> features,
-            CallbackInfoReturnable<VkDevice> cir) {
-        VkDeviceBootstrap.extendDeviceCreation(physicalDevice, deviceExtensions, features);
+                    "createDevice(Lcom/mojang/renderpearl/backend/vulkan/init/FeatureSet;Lcom/mojang/renderpearl/backend/vulkan/VulkanPhysicalDevice;)Lorg/lwjgl/vulkan/VkDevice;",
+            at = @At("HEAD"),
+            argsOnly = true)
+    private static FeatureSet nvidium$extendDeviceCreation(
+            FeatureSet enabled, FeatureSet original, VulkanPhysicalDevice physicalDevice) {
+        return VkDeviceBootstrap.extendDeviceCreation(physicalDevice, enabled);
     }
 
     @Inject(
             method =
-                    "createDevice(JLcom/mojang/blaze3d/shaders/ShaderSource;Lcom/mojang/blaze3d/shaders/GpuDebugOptions;Ljava/lang/Runnable;)Lcom/mojang/blaze3d/systems/GpuDevice;",
+                    "createDevice(Lcom/mojang/renderpearl/api/device/GpuDebugOptions;)Lcom/mojang/renderpearl/api/device/GpuDevice;",
             at = @At("RETURN"))
-    private void nvidium$onDeviceCreated(
-            long window,
-            ShaderSource defaultShaderSource,
-            GpuDebugOptions debugOptions,
-            Runnable criticalShaderLoader,
-            CallbackInfoReturnable<GpuDevice> cir) {
+    private void nvidium$onDeviceCreated(GpuDebugOptions debugOptions, CallbackInfoReturnable<GpuDevice> cir) {
         VkDeviceBootstrap.onDeviceCreated(cir.getReturnValue());
     }
 }

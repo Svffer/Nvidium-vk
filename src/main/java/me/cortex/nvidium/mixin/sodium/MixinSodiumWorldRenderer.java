@@ -1,8 +1,10 @@
 package me.cortex.nvidium.mixin.sodium;
 
-import com.mojang.blaze3d.textures.GpuSampler;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import me.cortex.nvidium.Nvidium;
 import me.cortex.nvidium.NvidiumWorldRenderer;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.sodiumCompat.INvidiumWorldRendererGetter;
 import me.cortex.nvidium.util.DevHooks;
 import net.caffeinemc.mods.sodium.client.render.SodiumWorldRenderer;
@@ -13,7 +15,9 @@ import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
 import net.caffeinemc.mods.sodium.client.render.viewport.Viewport;
 import net.caffeinemc.mods.sodium.client.util.FogParameters;
 import net.minecraft.client.Camera;
+import net.minecraft.client.renderer.oit.OitStage;
 import org.joml.Matrix4f;
+import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -65,6 +69,8 @@ public abstract class MixinSodiumWorldRenderer implements INvidiumWorldRendererG
             double z,
             FogParameters fogParameters,
             GpuSampler terrainSampler,
+            RenderPass renderPass,
+            @Nullable OitStage stage,
             CallbackInfo ci) {
         if (VK_SHADER_TEST && !vkShaderTestDone) { // dev only (-Dnvidium.vkShaderTest)
             vkShaderTestDone = true;
@@ -76,19 +82,22 @@ public abstract class MixinSodiumWorldRenderer implements INvidiumWorldRendererG
             if (pass == DefaultTerrainRenderPasses.CUTOUT) // Early exit, cutout will be rendered with SOLID
             return;
 
-            boolean translucent = pass == DefaultTerrainRenderPasses.TRANSLUCENT;
             var backend = Nvidium.backend;
-            // No Mojang pass is open here (Sodium would create its own); the backend owns the pass.
-            backend.beginLayer(
-                    pass.getTarget().getColorTextureView(), pass.getTarget().getDepthTextureView(), translucent);
-            try {
-                if (pass == DefaultTerrainRenderPasses.SOLID) {
+            if (pass == DefaultTerrainRenderPasses.SOLID) {
+                backend.beginLayer(LayerMode.OPAQUE);
+                try {
                     this.getRenderer().renderFrame(pass, viewport, fogParameters, matrices, x, y, z, terrainSampler);
-                } else if (translucent) {
-                    this.getRenderer().renderTranslucent(pass, terrainSampler);
+                } finally {
+                    backend.endLayer();
                 }
-            } finally {
-                backend.endLayer(translucent);
+            } else if (pass == DefaultTerrainRenderPasses.TRANSLUCENT) {
+                LayerMode mode = LayerMode.translucent(stage);
+                backend.beginLayer(mode);
+                try {
+                    this.getRenderer().renderTranslucent(pass, renderPass, mode, terrainSampler);
+                } finally {
+                    backend.endLayer();
+                }
             }
         }
     }

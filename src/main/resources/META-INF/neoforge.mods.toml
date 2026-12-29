@@ -27,20 +27,20 @@ config = "nvidium.mixins.json"
 [[dependencies.nvidium]]
 modId = "neoforge"
 type = "required"
-versionRange = "[26.2,)"
+versionRange = "[26.3,)"
 ordering = "NONE"
 side = "CLIENT"
 
 [[dependencies.nvidium]]
 modId = "minecraft"
 type = "required"
-versionRange = "[26.2]"
+versionRange = "[26.3]"
 ordering = "NONE"
 side = "CLIENT"
 
 [[dependencies.nvidium]]
 modId = "sodium"
 type = "required"
-versionRange = "[0.9.1,0.9.3)"
+versionRange = "[0.9.4,0.9.5)"
 ordering = "AFTER"
 side = "CLIENT"

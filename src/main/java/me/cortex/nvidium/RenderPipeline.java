@@ -2,13 +2,15 @@ package me.cortex.nvidium;
 
 import static me.cortex.nvidium.util.MathUtil.alignUp;
 
-import com.mojang.blaze3d.textures.GpuSampler;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import it.unimi.dsi.fastutil.ints.*;
 import java.util.BitSet;
 import java.util.List;
 import me.cortex.nvidium.backend.Barrier;
 import me.cortex.nvidium.backend.IDeviceMappedBuffer;
 import me.cortex.nvidium.backend.IRenderBackend;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.config.StatisticsLoggingLevel;
 import me.cortex.nvidium.config.TranslucencySortingLevel;
 import me.cortex.nvidium.managers.RegionManager;
@@ -57,6 +59,8 @@ public class RenderPipeline {
     private static final int SCENE_SIZE = (int) alignUp(
             4 * 4 * 4
                     + // mat4     MVP
+                    4 * 4 * 4
+                    + // mat4     projectionMatrix
                     4 * 4 * 4
                     + // mat4      MVPInv (Optional)
                     4 * 4
@@ -337,6 +341,8 @@ public class RenderPipeline {
                     .translate(delta) // Translate the subchunk position
                     .getToAddress(addr);
             addr += 4 * 4 * 4;
+            new Matrix4f(crm.projection()).getToAddress(addr);
+            addr += 4 * 4 * 4;
             if (this.compiledForFog) {
                 new Matrix4f(crm.projection()).mul(crm.modelView()).invert().getToAddress(addr);
                 addr += 4 * 4 * 4;
@@ -422,6 +428,8 @@ public class RenderPipeline {
             regionsToSort.clear();
         }
 
+        collectStatistics();
+
         sectionManager.commitChanges(); // Commit all uploads done to the terrain and meta data
         uploadStream.commit();
 
@@ -499,33 +507,42 @@ public class RenderPipeline {
 
     // Translucency is rendered in a very cursed and incorrect way
     // it hijacks the unassigned indirect command dispatch and uses that to dispatch the translucent chunks as well
-    public void renderTranslucent(TerrainRenderPass pass, GpuSampler terrainSampler) {
+    public void renderTranslucent(
+            TerrainRenderPass pass, RenderPass renderPass, LayerMode mode, GpuSampler terrainSampler) {
+        if (prevRegionCount == 0) {
+            return;
+        }
+
         // Need to rebind the uniform since it might have been wiped
         device.beginScene(sceneUniform, SCENE_SIZE);
 
         // Translucency sorting
-        translucencyTerrainRasterizer.raster(pass, prevRegionCount, translucencyCommandBuffer, terrainSampler);
+        translucencyTerrainRasterizer.raster(
+                pass, renderPass, mode, prevRegionCount, translucencyCommandBuffer, terrainSampler);
 
         device.endScene();
+    }
 
-        // Download statistics
-        if (Nvidium.config.statistics_level.ordinal() > StatisticsLoggingLevel.FRUSTUM.ordinal()) {
-            downloadStream.download(statisticsBuffer, 0, 4 * 4, (addr) -> {
-                stats.regionCount = MemoryUtil.memGetInt(addr);
-                stats.sectionCount = MemoryUtil.memGetInt(addr + 4);
-                stats.quadCount = MemoryUtil.memGetInt(addr + 8);
-                stats.cullCount = MemoryUtil.memGetInt(addr + 12);
-            });
+    /**
+     * Fetches the counters of the previous frame and zeroes them. Done at the start of a frame because it
+     * takes copies, which the translucent layer cannot record.
+     */
+    private void collectStatistics() {
+        if (Nvidium.config.statistics_level.ordinal() <= StatisticsLoggingLevel.FRUSTUM.ordinal()) {
+            return;
         }
-
-        if (Nvidium.config.statistics_level.ordinal() > StatisticsLoggingLevel.FRUSTUM.ordinal()) {
-            // glMemoryBarrier(GL_ALL_BARRIER_BITS);
-            // Stupid bloody nvidia not following spec forcing me to use a upload stream
-            long upload = this.uploadStream.upload(statisticsBuffer, 0, 4 * 4);
-            MemoryUtil.memSet(upload, 0, 4 * 4);
-            // glClearNamedBufferSubData(statisticsBuffer.getId(), GL_R32UI, 0, 4 * 4, GL_RED_INTEGER, GL_UNSIGNED_INT,
-            // new int[]{0});
-        }
+        downloadStream.download(statisticsBuffer, 0, 4 * 4, (addr) -> {
+            stats.regionCount = MemoryUtil.memGetInt(addr);
+            stats.sectionCount = MemoryUtil.memGetInt(addr + 4);
+            stats.quadCount = MemoryUtil.memGetInt(addr + 8);
+            stats.cullCount = MemoryUtil.memGetInt(addr + 12);
+        });
+        // glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        // Stupid bloody nvidia not following spec forcing me to use a upload stream
+        long upload = this.uploadStream.upload(statisticsBuffer, 0, 4 * 4);
+        MemoryUtil.memSet(upload, 0, 4 * 4);
+        // glClearNamedBufferSubData(statisticsBuffer.getId(), GL_R32UI, 0, 4 * 4, GL_RED_INTEGER, GL_UNSIGNED_INT,
+        // new int[]{0});
     }
 
     public void delete() {

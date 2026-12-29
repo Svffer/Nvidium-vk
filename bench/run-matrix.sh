@@ -21,7 +21,7 @@ run_one pregen vulkan "$MAXRD" -PbenchDuration=3
 for rd in "${DISTANCES[@]}"; do
   run_one gl+sodium  opengl "$rd" -PnvidiumDisable=true
   run_one gl+nvidium opengl "$rd"
-  run_one vk+sodium  vulkan "$rd"
+  run_one vk+sodium  vulkan "$rd" -PnvidiumDisable=true
   run_one vk+nvidium vulkan "$rd"
 done
 python3 -I bench/summary.py run/bench-results.jsonl

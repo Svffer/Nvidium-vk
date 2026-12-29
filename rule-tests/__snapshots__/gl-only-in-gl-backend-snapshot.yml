@@ -6,6 +6,12 @@ snapshots:
       style: primary
       start: 0
       end: 48
+  "import com.mojang.renderpearl.backend.opengl.GlStateManager;\nclass Bad {}\n":
+    labels:
+    - source: import com.mojang.renderpearl.backend.opengl.GlStateManager;
+      style: primary
+      start: 0
+      end: 60
   "import org.lwjgl.opengl.GL33C;\nclass Bad {}\n":
     labels:
     - source: import org.lwjgl.opengl.GL33C;

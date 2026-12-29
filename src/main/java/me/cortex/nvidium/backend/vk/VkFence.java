@@ -1,6 +1,6 @@
 package me.cortex.nvidium.backend.vk;
 
-import com.mojang.blaze3d.buffers.GpuFence;
+import com.mojang.renderpearl.api.commands.GpuFence;
 import me.cortex.nvidium.backend.IFence;
 import me.cortex.nvidium.backend.TrackedObject;
 

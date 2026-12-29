@@ -10,7 +10,7 @@
 //   #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 //   #extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
 //   #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
-#moj_import <nvidium:occlusion/scene_types.glsl>
+#import <nvidium:occlusion/scene_types.glsl>
 
 layout(buffer_reference, scalar, buffer_reference_align = 2) readonly buffer U16Ref { uint16_t v[]; };
 layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer RegionRef { Region v[]; };
@@ -31,6 +31,7 @@ layout(buffer_reference, scalar, buffer_reference_align = 8) readonly buffer U64
 
 layout(set = 0, binding = 2, scalar) uniform SceneData {
     mat4 MVP;
+    mat4 projectionMatrix;
     #ifdef RENDER_FOG
     mat4 MVPInv;
     #endif

@@ -16,24 +16,23 @@ import static org.lwjgl.opengl.NVUniformBufferUnifiedMemory.GL_UNIFORM_BUFFER_UN
 import static org.lwjgl.opengl.NVVertexBufferUnifiedMemory.*;
 import static org.lwjgl.opengl.NVXGPUMemoryInfo.GL_GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX;
 
-import com.mojang.blaze3d.opengl.GlSampler;
-import com.mojang.blaze3d.opengl.GlStateManager;
-import com.mojang.blaze3d.opengl.GlTexture;
-import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
-import java.util.Optional;
-import java.util.OptionalDouble;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.opengl.GlSampler;
+import com.mojang.renderpearl.backend.opengl.GlStateManager;
+import com.mojang.renderpearl.backend.opengl.GlTexture;
+import com.mojang.renderpearl.frontend.FrontendCommandEncoder;
 import me.cortex.nvidium.Nvidium;
 import me.cortex.nvidium.backend.*;
 import me.cortex.nvidium.backend.gl.buffers.GlClientMappedBuffer;
 import me.cortex.nvidium.backend.gl.buffers.GlDeviceOnlyBuffer;
 import me.cortex.nvidium.backend.gl.buffers.GlSparseBuffer;
-import me.cortex.nvidium.mixin.minecraft.CommandEncoderAccessor;
 import me.cortex.nvidium.mixin.minecraft.gl.GlCommandEncoderAccessor;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL33C;
 
@@ -55,8 +54,8 @@ public class GlRenderBackend implements IRenderBackend {
 
     private final boolean supportsSparseBuffers;
 
-    /** The Mojang pass opened by {@link #beginLayer}, closed by {@link #endLayer}. */
-    private RenderPass layerPass;
+    /** The layer between {@link #beginLayer} and {@link #endLayer}, otherwise {@code null}. */
+    private @Nullable LayerMode layer;
 
     private GlRenderBackend(boolean supportsSparseBuffers) {
         this.supportsSparseBuffers = supportsSparseBuffers;
@@ -186,47 +185,63 @@ public class GlRenderBackend implements IRenderBackend {
     // ---------------------------------------------------------------- frame integration
 
     @Override
-    public void beginLayer(GpuTextureView colour, GpuTextureView depth, boolean translucent) {
-        if (layerPass != null) {
+    public void beginLayer(LayerMode mode) {
+        if (layer != null) {
             throw new IllegalStateException("nvidium: beginLayer while a layer is open");
         }
-        // Mojang's pass binds the attachments (and tracks state for its own draws); nvidium then drives GL directly.
-        layerPass = RenderSystem.getDevice()
-                .createCommandEncoder()
-                .createRenderPass(() -> "Nvidium Terrain", colour, Optional.empty(), depth, OptionalDouble.empty());
+        layer = mode;
 
-        // Invalidate lastProgram to prevent B3D caching bad program
-        ((GlCommandEncoderAccessor)
-                        ((CommandEncoderAccessor) RenderSystem.getDevice().createCommandEncoder())
-                                .nvidium$getCommandEncoderBackend())
-                .nvidium$setLastProgram(null);
+        // nvidium drives GL directly from here on: the encoder must not assume its program and pipeline state
+        // are still bound when the game draws the next thing in this pass.
+        var encoder = (FrontendCommandEncoder) RenderSystem.getDevice().createCommandEncoder();
+        var state = (GlCommandEncoderAccessor) encoder.backend();
+        state.nvidium$setLastProgram(null);
+        state.nvidium$setLastPipeline(null);
 
         GlStateManager._disableScissorTest();
         GlStateManager._enableCull();
         GlStateManager._enableDepthTest();
         GlStateManager._depthFunc(GL33C.GL_GEQUAL); // reverse-Z
         GlStateManager._colorMask(0, 15);
-        GlStateManager._depthMask(true);
+        GlStateManager._depthMask(!mode.isOit());
 
-        if (translucent) {
-            GlStateManager._enableBlend(0);
-            GlStateManager._blendFuncSeparate(
-                    GL33C.GL_SRC_ALPHA, GL33C.GL_ONE_MINUS_SRC_ALPHA, GL33C.GL_ONE, GL33C.GL_ONE_MINUS_SRC_ALPHA);
-        } else {
-            GlStateManager._disableBlend(0);
+        switch (mode) {
+            case OPAQUE -> GlStateManager._disableBlend(0);
+            case TRANSLUCENT -> {
+                GlStateManager._enableBlend(0);
+                GlStateManager._blendEquationSeparate(GL33C.GL_FUNC_ADD, GL33C.GL_FUNC_ADD);
+                GlStateManager._blendFuncSeparate(
+                        GL33C.GL_SRC_ALPHA, GL33C.GL_ONE_MINUS_SRC_ALPHA, GL33C.GL_ONE, GL33C.GL_ONE_MINUS_SRC_ALPHA);
+            }
+            case OIT_DEPTH_BOUNDS, OIT_TRANSMITTANCE, OIT_ACCUMULATE -> {
+                int equation = mode == LayerMode.OIT_DEPTH_BOUNDS ? GL33C.GL_MAX : GL33C.GL_FUNC_ADD;
+                GlStateManager._enableBlend(0);
+                if (mode == LayerMode.OIT_TRANSMITTANCE) {
+                    for (int i = 1; i < LevelRenderer.OIT_TRANSMITTANCE_TARGET_COUNT; i++) {
+                        GlStateManager._enableBlend(i);
+                        GlStateManager._colorMask(i, 15);
+                    }
+                }
+                GlStateManager._blendEquationSeparate(equation, equation);
+                GlStateManager._blendFuncSeparate(GL33C.GL_ONE, GL33C.GL_ONE, GL33C.GL_ONE, GL33C.GL_ONE);
+            }
         }
     }
 
     @Override
-    public void endLayer(boolean translucent) {
-        if (translucent) {
-            GlStateManager._disableBlend(0);
-        }
-        if (layerPass == null) {
+    public void endLayer() {
+        if (layer == null) {
             throw new IllegalStateException("nvidium: endLayer without beginLayer");
         }
-        layerPass.close();
-        layerPass = null;
+        if (layer == LayerMode.OIT_TRANSMITTANCE) {
+            for (int i = 1; i < LevelRenderer.OIT_TRANSMITTANCE_TARGET_COUNT; i++) {
+                GlStateManager._disableBlend(i);
+            }
+        }
+        GlStateManager._disableBlend(0);
+        GlStateManager._blendEquationSeparate(GL33C.GL_FUNC_ADD, GL33C.GL_FUNC_ADD);
+        GlStateManager._depthMask(true);
+        layer = null;
     }
 
     @Override

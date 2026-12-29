@@ -1,8 +1,10 @@
 package me.cortex.nvidium;
 
-import com.mojang.blaze3d.textures.GpuSampler;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import java.util.ArrayList;
 import me.cortex.nvidium.backend.IRenderBackend;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.config.TranslucencySortingLevel;
 import me.cortex.nvidium.managers.SectionManager;
 import me.cortex.nvidium.sodiumCompat.NvidiumCompactChunkVertex;
@@ -96,8 +98,9 @@ public class NvidiumWorldRenderer {
         }
     }
 
-    public void renderTranslucent(TerrainRenderPass pass, GpuSampler terrainSampler) {
-        this.renderPipeline.renderTranslucent(pass, terrainSampler);
+    public void renderTranslucent(
+            TerrainRenderPass pass, RenderPass renderPass, LayerMode mode, GpuSampler terrainSampler) {
+        this.renderPipeline.renderTranslucent(pass, renderPass, mode, terrainSampler);
     }
 
     public void deleteSection(RenderSection section) {

@@ -4,9 +4,9 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.List;
 import me.cortex.nvidium.Nvidium;
 import me.cortex.nvidium.backend.IShader;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.backend.ShaderType;
 import me.cortex.nvidium.sodiumCompat.ShaderLoader;
-import net.minecraft.client.renderer.ShaderDefines;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -24,12 +24,10 @@ public final class VkShaderTest {
     private static final List<String[]> PROGRAMS = List.of(
             new String[] {"terrain", "vk/terrain/task.task", "vk/terrain/mesh.mesh", "vk/terrain/frag.frag"},
             new String[] {"temporal", "vk/terrain/temporal_task.task", "vk/terrain/mesh.mesh", "vk/terrain/frag.frag"},
-            new String[] {
-                "translucent",
-                "vk/terrain/translucent/task.task",
-                "vk/terrain/translucent/mesh.mesh",
-                "vk/terrain/frag.frag"
-            },
+            translucent("translucent"),
+            translucent("translucent " + LayerMode.OIT_DEPTH_BOUNDS),
+            translucent("translucent " + LayerMode.OIT_TRANSMITTANCE),
+            translucent("translucent " + LayerMode.OIT_ACCUMULATE),
             new String[] {"region_raster", "vk/occlusion/region_raster.mesh", "vk/occlusion/region_visibility.frag"},
             new String[] {
                 "section_raster",
@@ -40,6 +38,18 @@ public final class VkShaderTest {
             new String[] {"region_query", "vk/occlusion/queries_region.mesh", "vk/occlusion/region_visibility.frag"},
             new String[] {"command_buffer_builder", "vk/occlusion/command_buffer_builder.comp"},
             new String[] {"region_section_sorter", "vk/sorting/region_section_sorter.comp"});
+
+    private static String[] translucent(String name) {
+        return new String[] {
+            name, "vk/terrain/translucent/task.task", "vk/terrain/translucent/mesh.mesh", "vk/terrain/frag.frag"
+        };
+    }
+
+    private static LayerMode modeOf(String program) {
+        if (!program.startsWith("translucent")) return LayerMode.OPAQUE;
+        int space = program.indexOf(' ');
+        return space < 0 ? LayerMode.TRANSLUCENT : LayerMode.valueOf(program.substring(space + 1));
+    }
 
     public static void runOnce() {
         if (done || !Boolean.getBoolean("nvidium.vkShaderTest")) {
@@ -63,12 +73,9 @@ public final class VkShaderTest {
                     for (int i = 1; i < program.length; i++) {
                         String path = program[i];
                         ShaderType type = stageOf(path);
-                        ShaderDefines.Builder defines = ShaderDefines.builder();
-                        if (name.equals("translucent") && type == ShaderType.FRAGMENT) {
-                            defines.define("TRANSLUCENT_PASS");
-                        }
                         builder.addSource(
-                                type, ShaderLoader.parse(Identifier.fromNamespaceAndPath("nvidium", path), defines));
+                                type,
+                                ShaderLoader.parse(Identifier.fromNamespaceAndPath("nvidium", path), modeOf(name)));
                     }
                     IShader shader = builder.compile();
                     shader.delete();

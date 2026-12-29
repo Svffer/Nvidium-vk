@@ -1,10 +1,12 @@
 package me.cortex.nvidium.backend.vk;
 
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
-import me.cortex.nvidium.mixin.minecraft.GpuDeviceAccessor;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
+import me.cortex.nvidium.mixin.minecraft.FrontendGpuDeviceAccessor;
 import me.cortex.nvidium.mixin.minecraft.vk.VulkanCommandEncoderAccessor;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 
@@ -23,7 +25,7 @@ public final class VkContext {
 
     /** @return the context, or {@code null} if {@code gpuDevice} is not backed by Vulkan */
     public static VkContext from(GpuDevice gpuDevice) {
-        if (((GpuDeviceAccessor) gpuDevice).nvidium$getBackend() instanceof VulkanDevice vk) {
+        if (((FrontendGpuDeviceAccessor) gpuDevice).nvidium$getBackend() instanceof VulkanDevice vk) {
             return new VkContext(vk);
         }
         return null;
@@ -46,15 +48,16 @@ public final class VkContext {
     }
 
     /**
-     * The open main command buffer of the submit being recorded, outside any Mojang render pass. Copies,
-     * barriers, compute dispatches and nvidium's own passes go here.
+     * The main command buffer of the submit being recorded, which Mojang's render passes record into as well.
+     * Whether a pass is open on it is the caller's business, see {@link #openPass}.
      */
     public VkCommandBuffer commandBuffer() {
-        if (encoderAccess().nvidium$getCurrentRenderPass() != null) {
-            throw new IllegalStateException(
-                    "nvidium: outside-pass command recorded while a Mojang render pass is open");
-        }
         return encoderAccess().nvidium$commandBuffer();
+    }
+
+    /** What the open Mojang render pass was begun with, or {@code null} if none is open. */
+    public @Nullable RenderPassDescriptor openPass() {
+        return ((IRenderPassDescriptorHolder) (Object) encoder).nvidium$openPass();
     }
 
     /** Debug name for a Vulkan object (RenderDoc, validation messages); a no-op unless Mojang's debug labels are on. */

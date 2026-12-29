@@ -1,9 +1,10 @@
-#moj_import <nvidium:occlusion/scene_types.glsl>
+#import <nvidium:occlusion/scene_types.glsl>
 
 layout(std140, binding=0) uniform SceneData {
     //Need to basically go in order of alignment
     //align(16)
     mat4 MVP;
+    mat4 projectionMatrix;
     #ifdef RENDER_FOG
     mat4 MVPInv;
     #endif

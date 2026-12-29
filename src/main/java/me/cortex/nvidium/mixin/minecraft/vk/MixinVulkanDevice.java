@@ -1,6 +1,6 @@
 package me.cortex.nvidium.mixin.minecraft.vk;
 
-import com.mojang.blaze3d.vulkan.VulkanDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import me.cortex.nvidium.backend.vk.VkDeviceBootstrap;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

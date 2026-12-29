@@ -6,12 +6,12 @@
 
 ## What it is
 
-Nvidium, the GPU-driven terrain renderer for Sodium on NVIDIA cards, ported to **NeoForge 26.2** and
+Nvidium, the GPU-driven terrain renderer for Sodium on NVIDIA cards, ported to **NeoForge 26.3** and
 taught to run on **Minecraft's Vulkan backend**.
 
-A fork of [MCRcortex/nvidium](https://github.com/MCRcortex/nvidium) (branch `26.2`) that
+A fork of [MCRcortex/nvidium](https://github.com/MCRcortex/nvidium) (branch `26.3`) that
 
-- runs on **NeoForge 26.2** instead of Fabric, and
+- runs on **NeoForge 26.3** instead of Fabric, and
 - renders on **Minecraft's Vulkan backend** as well as on OpenGL.
 
 Nvidium is an alternative terrain renderer for Sodium. It keeps the whole world's geometry on the GPU, culls
@@ -25,11 +25,12 @@ built on `VK_EXT_mesh_shader` and buffer device addresses on top of Mojang's own
 - An **NVIDIA GPU, Turing (GTX 16xx / RTX 20xx) or newer**, with a current driver. Both backends need
   mesh shaders; the OpenGL backend additionally needs `GL_NV_*` extensions that only NVIDIA ships. Other
   vendors are out of scope.
-- Minecraft **26.2** with **NeoForge 26.2.0.93** (the Vulkan backend hooks private parts of Mojang's
+- Minecraft **26.3** with **NeoForge 26.3.0.119** (the Vulkan backend hooks private parts of Mojang's
   Vulkan code and is pinned to this version).
-- **Sodium 0.9.2+mc26.2** (NeoForge build).
-- On Vulkan: Mojang's Vulkan backend selected in *Video Settings* (`preferredGraphicsBackend`). The
-  `neoloadingvulkanfix` mod is recommended with NeoForge's early loading screen.
+- **Sodium 0.9.4+mc26.3** (NeoForge build).
+- On Vulkan: Mojang's Vulkan backend selected in *Video Settings* (`preferredGraphicsBackend`). If the
+  game fails to start on Vulkan with NeoForge's early loading screen, set `earlyWindowControl = false`
+  in `config/fml.toml`.
 
 ## Installation
 
@@ -42,18 +43,17 @@ settings.
 
 ## Performance
 
-RTX 3070 Laptop, driver 615.78.08, 1600×900, vsync off, same world and camera for every row, 30 s per
+RTX 3070 Laptop, driver 620.85.02, 1600×900, vsync off, same world and camera for every row, 30 s per
 run (`bench/`). Vanilla Sodium on each backend is the baseline.
 
 | render distance | OpenGL Sodium | OpenGL Nvidium | Vulkan Sodium | Vulkan Nvidium |
 |---:|---:|---:|---:|---:|
-| 16 | 806 FPS | 850 FPS | 1444 FPS | 1380 FPS |
-| 24 | 673 FPS | 733 FPS | 997 FPS | 1086 FPS |
-| 32 | 588 FPS | 653 FPS | 752 FPS | **926 FPS** |
+| 16 | 838 FPS | 950 FPS | 1554 FPS | 1402 FPS |
+| 24 | 607 FPS | 801 FPS | 1078 FPS | 1135 FPS |
+| 32 | 437 FPS | 700 FPS | 778 FPS | 940 FPS |
 
-With Distant Horizons (LOD radius 128, render distance 32): Vulkan Sodium 286 FPS, Vulkan Nvidium 303 FPS.
-At render distance 16 the frame is under a millisecond and nvidium's fixed per-frame work does not pay
-off; the mod is for large render distances. Raw data of every run, with 1 % lows and percentiles: `docs/bench-results.jsonl`
+On Vulkan at render distance 16 the frame is under a millisecond and nvidium's fixed per-frame work does not
+pay off; the mod is for large render distances. Raw data of every run, with 1 % lows and percentiles: `docs/bench-results.jsonl`
 (`bench/summary.py` prints the table).
 
 | OpenGL | Vulkan |
@@ -64,12 +64,13 @@ off; the mod is for large render distances. Raw data of every run, with 1 % lows
 
 Everything GPU-related goes through `me.cortex.nvidium.backend.IRenderBackend`, with one implementation per
 graphics API (`backend/gl`, `backend/vk`). The Vulkan one records into Mojang's single command buffer
-between Mojang's render passes: it owns a VMA allocator with buffer device addresses (Mojang's buffers
-cannot carry them), opens its own dynamic-rendering instances for the mesh-shader draws, runs the culling
-compute passes in between, and keeps the upstream frame structure (draw with last frame's visibility,
+and draws into the render pass Mojang has open for terrain: it owns a VMA allocator with buffer device
+addresses (Mojang's buffers cannot carry them), steps out of the pass for the culling compute work and
+resumes it on the same attachments, and keeps the upstream frame structure (draw with last frame's visibility,
 occlusion raster, command build, temporal draw) unchanged. The GLSL shaders exist in two dialects:
 upstream's `GL_NV_mesh_shader` sources and a `GL_EXT_mesh_shader` / `GL_EXT_buffer_reference2`
-translation under `assets/nvidium/shaders/vk/`, compiled at runtime with shaderc.
+translation under `assets/nvidium/shaders/vk/`, compiled at runtime with shaderc. Minecraft's "improved
+transparency" is supported on both backends.
 
 The class-level Javadoc under `backend/vk` describes how each piece fits into Mojang's frame (one
 submit per frame, timeline-semaphore completion, deferred destruction, push descriptors).
@@ -88,7 +89,7 @@ is `mise run check` (formatting, Error Prone, lint rules, an offline compile of 
 ## Known limitations
 
 - NVIDIA only, by design.
-- Pinned to NeoForge 26.2.0.93 / Sodium 0.9.2 (mixins into Mojang's Vulkan backend and Sodium internals).
+- Pinned to NeoForge 26.3.0.119 / Sodium 0.9.4 (mixins into Mojang's Vulkan backend and Sodium internals).
 - Tested on one machine (Linux, Wayland, RTX 3070). Windows is expected to work on both backends but was
   not run here.
 - Changing the statistics level needs a renderer reload (same as upstream).
