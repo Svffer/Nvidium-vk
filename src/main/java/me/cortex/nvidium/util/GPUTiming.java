@@ -4,6 +4,10 @@ import me.cortex.nvidium.backend.IRenderBackend;
 import me.cortex.nvidium.backend.ITimestampQuerySet;
 
 public class GPUTiming {
+    private static final int SPAN_BEGIN = 0;
+    private static final int SPAN_END = 1;
+
+    private boolean insideSpan;
     private int index = 0;
     private int count = 0;
     private long total = 0;
@@ -14,8 +18,10 @@ public class GPUTiming {
         this.timingSet = backend.createTimestampQuerySet();
     }
 
+    /** Call before and after the work to time; what lies between two such pairs is not counted. */
     public void marker() {
-        this.timingSet.capture(0);
+        this.timingSet.capture(insideSpan ? SPAN_END : SPAN_BEGIN);
+        insideSpan = !insideSpan;
     }
 
     private void addSample(long timeNs) {
@@ -33,14 +39,19 @@ public class GPUTiming {
         return count == 0 ? 0 : (total / count) / 1_000_000.0;
     }
 
+    /** Closes one sample: the sum of all spans marked since the last call. */
     public void tick() {
         this.timingSet.download((meta, data) -> {
-            long current = data[0];
+            long sum = 0;
+            boolean any = false;
             for (int i = 1; i < meta.length; i++) {
-                long next = data[i];
-                long delta = next - current;
-                this.addSample(delta);
-                current = next;
+                if (meta[i - 1] == SPAN_BEGIN && meta[i] == SPAN_END) {
+                    sum += data[i] - data[i - 1];
+                    any = true;
+                }
+            }
+            if (any) {
+                this.addSample(sum);
             }
         });
         this.timingSet.tick();

@@ -3,7 +3,9 @@ package me.cortex.nvidium.backend.vk;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.backend.ShaderType;
+import me.cortex.nvidium.backend.TextureSlot;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.EXTMeshShader;
 import org.lwjgl.vulkan.KHRPushDescriptor;
@@ -19,7 +21,6 @@ import org.lwjgl.vulkan.VkPipelineDynamicStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineMultisampleStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRasterizationStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineRenderingCreateInfoKHR;
 import org.lwjgl.vulkan.VkPipelineRepresentativeFragmentTestStateCreateInfoNV;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
 import org.lwjgl.vulkan.VkPipelineViewportStateCreateInfo;
@@ -28,19 +29,18 @@ import org.lwjgl.vulkan.VkPipelineViewportStateCreateInfo;
  * Pipeline layout and pipeline creation for nvidium's Vulkan shaders.
  *
  * <p>All programs share one pipeline layout with a single push-descriptor set, fixed by the shaders:
- * binding 0 block atlas, 1 lightmap (combined image samplers), 2 scene UBO. Descriptors are pushed before
+ * binding 2 is the scene UBO, the others are the textures and input attachments of {@link TextureSlot}. Descriptors are pushed before
  * every draw and dispatch, because Mojang binds its own, incompatible layouts in between. There are no push
  * constants: every buffer is reached through the 64-bit addresses in the scene block.
  *
  * <p>Graphics pipelines are mesh pipelines (task optional + mesh + fragment) with the fixed function state the
  * GL backend sets through {@code GlStateManager}: reverse-Z depth test, back-face culling with Mojang's
  * clockwise front face (Mojang renders with GL conventions into a y-flipped image and flips at present),
- * one colour attachment. {@link GraphicsState} enumerates the variants; attachment formats come from the live
- * render target, so the same program can draw into any target Sodium hands over.
+ * blending by {@link LayerMode}. {@link GraphicsState} enumerates the variants; attachments come from the
+ * open render pass, so the same program can draw into any target the game hands over.
  */
 final class VkPipelineFactory implements AutoCloseable {
-    static final int BINDING_ATLAS = 0;
-    static final int BINDING_LIGHTMAP = 1;
+    /** The scene block; every other binding below {@link TextureSlot#COUNT} is the texture slot of that number. */
     static final int BINDING_SCENE = 2;
 
     private static final int ALL_STAGES = EXTMeshShader.VK_SHADER_STAGE_TASK_BIT_EXT
@@ -51,13 +51,12 @@ final class VkPipelineFactory implements AutoCloseable {
     /**
      * Fixed-function variant of a graphics pipeline.
      *
-     * @param colourFormat {@code VkFormat} of the colour attachment
-     * @param depthFormat {@code VkFormat} of the depth attachment (stencil aspect, if any, is not attached)
-     * @param blend translucent layer: {@code SRC_ALPHA / ONE_MINUS_SRC_ALPHA}, alpha {@code ONE / ONE_MINUS_SRC_ALPHA}
+     * @param subpass where it is used
+     * @param mode the layer: decides blending and depth writes
      * @param occlusion occlusion raster: depth test without depth or colour writes, representative fragment
      *     test when the device has it
      */
-    record GraphicsState(int colourFormat, int depthFormat, boolean blend, boolean occlusion) {}
+    record GraphicsState(VkLayerTarget.Subpass subpass, LayerMode mode, boolean occlusion) {}
 
     private final VkContext ctx;
     private final VkDeviceCapabilities capabilities;
@@ -68,22 +67,15 @@ final class VkPipelineFactory implements AutoCloseable {
         this.ctx = ctx;
         this.capabilities = capabilities;
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(3, stack);
-            bindings.get(BINDING_ATLAS)
-                    .binding(BINDING_ATLAS)
-                    .descriptorType(VK12.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                    .descriptorCount(1)
-                    .stageFlags(ALL_STAGES);
-            bindings.get(BINDING_LIGHTMAP)
-                    .binding(BINDING_LIGHTMAP)
-                    .descriptorType(VK12.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                    .descriptorCount(1)
-                    .stageFlags(ALL_STAGES);
-            bindings.get(BINDING_SCENE)
-                    .binding(BINDING_SCENE)
-                    .descriptorType(VK12.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-                    .descriptorCount(1)
-                    .stageFlags(ALL_STAGES);
+            VkDescriptorSetLayoutBinding.Buffer bindings =
+                    VkDescriptorSetLayoutBinding.calloc(TextureSlot.COUNT, stack);
+            for (int i = 0; i < TextureSlot.COUNT; i++) {
+                bindings.get(i)
+                        .binding(i)
+                        .descriptorType(descriptorType(i))
+                        .descriptorCount(1)
+                        .stageFlags(TextureSlot.isInputAttachment(i) ? VK12.VK_SHADER_STAGE_FRAGMENT_BIT : ALL_STAGES);
+            }
             VkDescriptorSetLayoutCreateInfo setInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack)
                     .sType$Default()
                     .flags(KHRPushDescriptor.VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR)
@@ -104,6 +96,15 @@ final class VkPipelineFactory implements AutoCloseable {
             this.pipelineLayout = pLayout.get(0);
             ctx.name(VK12.VK_OBJECT_TYPE_PIPELINE_LAYOUT, pipelineLayout, "nvidium pipeline layout");
         }
+    }
+
+    static int descriptorType(int binding) {
+        if (binding == BINDING_SCENE) {
+            return VK12.VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        }
+        return TextureSlot.isInputAttachment(binding)
+                ? VK12.VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT
+                : VK12.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     }
 
     long pipelineLayout() {
@@ -154,42 +155,19 @@ final class VkPipelineFactory implements AutoCloseable {
             VkPipelineDepthStencilStateCreateInfo depth = VkPipelineDepthStencilStateCreateInfo.calloc(stack)
                     .sType$Default()
                     .depthTestEnable(true)
-                    .depthWriteEnable(!state.occlusion())
+                    .depthWriteEnable(!state.occlusion() && !state.mode().isOit())
                     .depthCompareOp(VK12.VK_COMPARE_OP_GREATER_OR_EQUAL); // reverse-Z, as the GL backend
 
-            VkPipelineColorBlendAttachmentState.Buffer attachment =
-                    VkPipelineColorBlendAttachmentState.calloc(1, stack);
-            attachment.colorWriteMask(
-                    state.occlusion()
-                            ? 0
-                            : VK12.VK_COLOR_COMPONENT_R_BIT
-                                    | VK12.VK_COLOR_COMPONENT_G_BIT
-                                    | VK12.VK_COLOR_COMPONENT_B_BIT
-                                    | VK12.VK_COLOR_COMPONENT_A_BIT);
-            if (state.blend()) {
-                attachment
-                        .blendEnable(true)
-                        .srcColorBlendFactor(VK12.VK_BLEND_FACTOR_SRC_ALPHA)
-                        .dstColorBlendFactor(VK12.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
-                        .colorBlendOp(VK12.VK_BLEND_OP_ADD)
-                        .srcAlphaBlendFactor(VK12.VK_BLEND_FACTOR_ONE)
-                        .dstAlphaBlendFactor(VK12.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
-                        .alphaBlendOp(VK12.VK_BLEND_OP_ADD);
-            }
             VkPipelineColorBlendStateCreateInfo blend = VkPipelineColorBlendStateCreateInfo.calloc(stack)
                     .sType$Default()
-                    .pAttachments(attachment);
+                    .pAttachments(blendAttachments(stack, state));
 
             // Like Mojang: only viewport and scissor are dynamic; nvidium sets both when it begins rendering.
             VkPipelineDynamicStateCreateInfo dynamic = VkPipelineDynamicStateCreateInfo.calloc(stack)
                     .sType$Default()
                     .pDynamicStates(stack.ints(VK12.VK_DYNAMIC_STATE_VIEWPORT, VK12.VK_DYNAMIC_STATE_SCISSOR));
 
-            VkPipelineRenderingCreateInfoKHR rendering = VkPipelineRenderingCreateInfoKHR.calloc(stack)
-                    .sType$Default()
-                    .pColorAttachmentFormats(stack.ints(state.colourFormat()))
-                    .depthAttachmentFormat(state.depthFormat());
-            long pNext = rendering.address();
+            long pNext = 0;
             if (state.occlusion() && capabilities.representativeFragmentTest()) {
                 // One fragment per primitive is enough: the fragment shader only sets a visibility byte.
                 VkPipelineRepresentativeFragmentTestStateCreateInfoNV representative =
@@ -211,7 +189,11 @@ final class VkPipelineFactory implements AutoCloseable {
                     .pDepthStencilState(depth)
                     .pColorBlendState(blend)
                     .pDynamicState(dynamic)
-                    .layout(pipelineLayout);
+                    .layout(pipelineLayout)
+                    .renderPass(ctx.device()
+                            .renderpassCache()
+                            .getRenderPass(state.subpass().layout()))
+                    .subpass(state.subpass().index());
             LongBuffer pPipeline = stack.callocLong(1);
             VkAllocator.check(
                     VK12.vkCreateGraphicsPipelines(ctx.vkDevice(), 0, info, null, pPipeline),
@@ -219,10 +201,50 @@ final class VkPipelineFactory implements AutoCloseable {
             ctx.name(
                     VK12.VK_OBJECT_TYPE_PIPELINE,
                     pPipeline.get(0),
-                    "nvidium " + shader.name() + (state.blend() ? " blend" : "")
-                            + (state.occlusion() ? " occlusion" : ""));
+                    "nvidium " + shader.name() + " " + state.mode() + (state.occlusion() ? " occlusion" : ""));
             return pPipeline.get(0);
         }
+    }
+
+    private static VkPipelineColorBlendAttachmentState.Buffer blendAttachments(MemoryStack stack, GraphicsState state) {
+        int count = state.subpass().colourAttachments();
+        VkPipelineColorBlendAttachmentState.Buffer attachments =
+                VkPipelineColorBlendAttachmentState.calloc(count, stack);
+        if (state.occlusion()) {
+            return attachments; // write mask 0, no blending
+        }
+        for (int i = 0; i < count; i++) {
+            VkPipelineColorBlendAttachmentState attachment = attachments
+                    .get(i)
+                    .colorWriteMask(VK12.VK_COLOR_COMPONENT_R_BIT
+                            | VK12.VK_COLOR_COMPONENT_G_BIT
+                            | VK12.VK_COLOR_COMPONENT_B_BIT
+                            | VK12.VK_COLOR_COMPONENT_A_BIT);
+            switch (state.mode()) {
+                case OPAQUE -> {}
+                case TRANSLUCENT ->
+                    attachment
+                            .blendEnable(true)
+                            .srcColorBlendFactor(VK12.VK_BLEND_FACTOR_SRC_ALPHA)
+                            .dstColorBlendFactor(VK12.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+                            .colorBlendOp(VK12.VK_BLEND_OP_ADD)
+                            .srcAlphaBlendFactor(VK12.VK_BLEND_FACTOR_ONE)
+                            .dstAlphaBlendFactor(VK12.VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA)
+                            .alphaBlendOp(VK12.VK_BLEND_OP_ADD);
+                case OIT_DEPTH_BOUNDS, OIT_TRANSMITTANCE, OIT_ACCUMULATE -> {
+                    int op = state.mode() == LayerMode.OIT_DEPTH_BOUNDS ? VK12.VK_BLEND_OP_MAX : VK12.VK_BLEND_OP_ADD;
+                    attachment
+                            .blendEnable(true)
+                            .srcColorBlendFactor(VK12.VK_BLEND_FACTOR_ONE)
+                            .dstColorBlendFactor(VK12.VK_BLEND_FACTOR_ONE)
+                            .colorBlendOp(op)
+                            .srcAlphaBlendFactor(VK12.VK_BLEND_FACTOR_ONE)
+                            .dstAlphaBlendFactor(VK12.VK_BLEND_FACTOR_ONE)
+                            .alphaBlendOp(op);
+                }
+            }
+        }
+        return attachments;
     }
 
     /** Compute pipeline for a COMPUTE program. */

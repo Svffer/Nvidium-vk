@@ -1,11 +1,11 @@
 package me.cortex.nvidium.backend.vk;
 
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
-import com.mojang.blaze3d.vulkan.VulkanCommandEncoder;
-import com.mojang.blaze3d.vulkan.VulkanConst;
-import com.mojang.blaze3d.vulkan.VulkanGpuSampler;
-import com.mojang.blaze3d.vulkan.VulkanGpuTextureView;
+import com.mojang.renderpearl.api.commands.RenderPassDescriptor;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuSampler;
+import com.mojang.renderpearl.backend.vulkan.VulkanGpuTextureView;
 import java.util.ArrayDeque;
 import me.cortex.nvidium.Nvidium;
 import me.cortex.nvidium.backend.Barrier;
@@ -19,14 +19,16 @@ import me.cortex.nvidium.backend.IShaderBuilder;
 import me.cortex.nvidium.backend.IShaderProcessor;
 import me.cortex.nvidium.backend.ISparseBuffer;
 import me.cortex.nvidium.backend.ITimestampQuerySet;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.backend.NvidiumShader;
+import me.cortex.nvidium.backend.TextureSlot;
 import me.cortex.nvidium.backend.vk.buffers.VkBuffer;
 import me.cortex.nvidium.backend.vk.buffers.VkClientMappedBuffer;
 import me.cortex.nvidium.backend.vk.buffers.VkDeviceOnlyBuffer;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.EXTMeshShader;
-import org.lwjgl.vulkan.KHRDynamicRendering;
 import org.lwjgl.vulkan.KHRPushDescriptor;
 import org.lwjgl.vulkan.KHRSynchronization2;
 import org.lwjgl.vulkan.VK12;
@@ -38,20 +40,16 @@ import org.lwjgl.vulkan.VkDescriptorBufferInfo;
 import org.lwjgl.vulkan.VkDescriptorImageInfo;
 import org.lwjgl.vulkan.VkMemoryBarrier2;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
-import org.lwjgl.vulkan.VkRect2D;
-import org.lwjgl.vulkan.VkRenderingAttachmentInfo;
-import org.lwjgl.vulkan.VkRenderingInfo;
-import org.lwjgl.vulkan.VkViewport;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
  * nvidium on Mojang's Vulkan backend. Memory: buffers with device addresses from
  * an own VMA allocator; fences on the submit index. Frame: everything is recorded on Mojang's main command
- * buffer between its render passes. Inside a layer ({@link #beginLayer}/{@link #endLayer}) nvidium opens its
- * own dynamic-rendering instance lazily for draws and closes it again before any copy, fill, barrier or
- * dispatch, so the GL call order of {@code RenderPipeline} (uploads, draw, compute, occlusion raster, compute,
- * draw) maps onto a few rendering instances per frame. Pipelines come from {@link VkPipelineFactory};
- * descriptors are pushed before every draw and dispatch.
+ * buffer. A layer ({@link #beginLayer}/{@link #endLayer}) starts and ends inside the render pass the game has
+ * open; in the opaque layer nvidium ends that rendering instance before any copy, fill, barrier or dispatch
+ * and resumes it for the next draw ({@link VkLayerTarget}), so the GL call order of {@code RenderPipeline}
+ * (uploads, draw, compute, occlusion raster, compute, draw) maps onto a few rendering instances per frame.
+ * Pipelines come from {@link VkPipelineFactory}; descriptors are pushed before every draw and dispatch.
  */
 public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
     // VK_EXT_mesh_shader sync2 stage bits (LWJGL exposes them on EXTMeshShader as well).
@@ -70,22 +68,17 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
     private final double timestampPeriodNs;
 
     // --- layer state (valid between beginLayer and endLayer) ---
-    private boolean layerOpen;
-    private boolean layerTranslucent;
-    private boolean rendering; // nvidium's own dynamic rendering instance is open
-    private long layerColourView;
-    private long layerDepthView;
-    private int layerColourFormat;
-    private int layerDepthFormat;
-    private int layerWidth;
-    private int layerHeight;
+    private @Nullable LayerMode layer;
+    private @Nullable VkLayerTarget target;
+    private boolean rendering; // a rendering instance on the layer's attachments is open
+    private boolean leftMojangPass; // the instance the game began has been ended
     private boolean occlusionRaster;
 
     // --- descriptor state ---
     private VkBuffer sceneBuffer;
     private int sceneSize;
-    private final long[] textureViews = new long[2];
-    private final long[] textureSamplers = new long[2];
+    private final long[] textureViews = new long[TextureSlot.COUNT];
+    private final long[] textureSamplers = new long[TextureSlot.COUNT];
 
     public VkRenderBackend(VkContext ctx, VkDeviceCapabilities capabilities) {
         this.ctx = ctx;
@@ -231,6 +224,11 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
     }
 
     @Override
+    public boolean hasSubpassInputs() {
+        return true;
+    }
+
+    @Override
     public Identifier shaderSource(NvidiumShader shader) {
         return shader.vk();
     }
@@ -246,62 +244,54 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
         return (VkBuffer) buffer;
     }
 
-    /** The main command buffer with nvidium's rendering instance closed: for copies, fills, barriers, dispatches. */
+    /** The main command buffer with no rendering open on it: for copies, fills, barriers, dispatches. */
     private VkCommandBuffer outsideRendering() {
         VkCommandBuffer cb = ctx.commandBuffer();
         lastRecordedSubmit = ctx.currentSubmitIndex();
+        if (layer == null) {
+            if (ctx.openPass() != null) {
+                throw new IllegalStateException(
+                        "nvidium: outside-pass command recorded while a Mojang render pass is open");
+            }
+            return cb;
+        }
+        if (layer != LayerMode.OPAQUE) {
+            throw new IllegalStateException("nvidium: outside-pass command recorded in a " + layer + " layer");
+        }
         if (rendering) {
-            KHRDynamicRendering.vkCmdEndRenderingKHR(cb);
+            target().end(cb);
             rendering = false;
+            if (!leftMojangPass) {
+                // As Mojang does after each of its passes: what the game drew so far is visible to all later work.
+                leftMojangPass = true;
+                fullBarrier(cb);
+            }
         }
         return cb;
     }
 
-    /** The main command buffer with nvidium's rendering instance open on the layer's attachments: for draws. */
+    /** The main command buffer with rendering open on the layer's attachments: for draws. */
     private VkCommandBuffer insideRendering() {
         VkCommandBuffer cb = ctx.commandBuffer();
         lastRecordedSubmit = ctx.currentSubmitIndex();
-        if (rendering) {
-            return cb;
+        if (!rendering) {
+            target().resume(cb);
+            rendering = true;
         }
-        if (!layerOpen) {
+        return cb;
+    }
+
+    private VkLayerTarget target() {
+        if (target == null) {
             throw new IllegalStateException("nvidium: draw outside beginLayer/endLayer");
         }
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            // Same conventions as Mojang's passes: attachments stay in GENERAL, LOAD/STORE, one layer.
-            VkRenderingAttachmentInfo.Buffer colour = VkRenderingAttachmentInfo.calloc(1, stack)
-                    .sType$Default()
-                    .imageView(layerColourView)
-                    .imageLayout(VK12.VK_IMAGE_LAYOUT_GENERAL)
-                    .loadOp(VK12.VK_ATTACHMENT_LOAD_OP_LOAD)
-                    .storeOp(VK12.VK_ATTACHMENT_STORE_OP_STORE);
-            VkRenderingAttachmentInfo depth = VkRenderingAttachmentInfo.calloc(stack)
-                    .sType$Default()
-                    .imageView(layerDepthView)
-                    .imageLayout(VK12.VK_IMAGE_LAYOUT_GENERAL)
-                    .loadOp(VK12.VK_ATTACHMENT_LOAD_OP_LOAD)
-                    .storeOp(VK12.VK_ATTACHMENT_STORE_OP_STORE);
-            VkRenderingInfo info = VkRenderingInfo.calloc(stack)
-                    .sType$Default()
-                    .layerCount(1)
-                    .viewMask(0)
-                    .pColorAttachments(colour)
-                    .pDepthAttachment(depth);
-            info.renderArea().extent().set(layerWidth, layerHeight);
-            KHRDynamicRendering.vkCmdBeginRenderingKHR(cb, info);
+        return target;
+    }
 
-            VkViewport.Buffer viewport = VkViewport.calloc(1, stack)
-                    .width(layerWidth)
-                    .height(layerHeight)
-                    .minDepth(0.0f)
-                    .maxDepth(1.0f);
-            VK12.vkCmdSetViewport(cb, 0, viewport);
-            VkRect2D.Buffer scissor = VkRect2D.calloc(1, stack);
-            scissor.extent().set(layerWidth, layerHeight);
-            VK12.vkCmdSetScissor(cb, 0, scissor);
+    private static void fullBarrier(VkCommandBuffer cb) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VulkanCommandEncoder.memoryBarrier(cb, stack);
         }
-        rendering = true;
-        return cb;
     }
 
     // ---------------------------------------------------------------- buffer operations
@@ -340,7 +330,7 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
     public void barrier(int flags) {
         if (flags == Barrier.FRAMEBUFFER && rendering) {
             // Depth written by earlier draws of the same rendering instance is seen by later depth tests in
-            // primitive order; a pipeline barrier is neither needed nor allowed inside dynamic rendering.
+            // primitive order; a pipeline barrier is neither needed nor allowed inside the render pass.
             return;
         }
         long srcStage = VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -408,34 +398,34 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
     // ---------------------------------------------------------------- frame integration
 
     @Override
-    public void beginLayer(GpuTextureView colour, GpuTextureView depth, boolean translucent) {
-        if (layerOpen) {
+    public void beginLayer(LayerMode mode) {
+        if (layer != null) {
             throw new IllegalStateException("nvidium: beginLayer while a layer is open");
         }
-        VulkanGpuTextureView colourView = (VulkanGpuTextureView) colour;
-        VulkanGpuTextureView depthView = (VulkanGpuTextureView) depth;
-        layerColourView = colourView.vkImageView();
-        layerDepthView = depthView.vkImageView();
-        layerColourFormat = VulkanConst.toVk(colourView.texture().getFormat());
-        layerDepthFormat = VulkanConst.toVk(depthView.texture().getFormat());
-        layerWidth = colour.getWidth(0);
-        layerHeight = colour.getHeight(0);
-        layerTranslucent = translucent;
+        RenderPassDescriptor openPass = ctx.openPass();
+        if (openPass == null) {
+            throw new IllegalStateException("nvidium: beginLayer without an open render pass");
+        }
+        target = new VkLayerTarget(ctx, openPass, mode);
+        layer = mode;
+        rendering = true;
+        leftMojangPass = false;
         occlusionRaster = false;
-        layerOpen = true;
     }
 
     @Override
-    public void endLayer(boolean translucent) {
-        if (!layerOpen) {
+    public void endLayer() {
+        if (layer == null) {
             throw new IllegalStateException("nvidium: endLayer without beginLayer");
         }
-        VkCommandBuffer cb = outsideRendering();
-        // What Mojang emits after each of its passes: everything nvidium wrote is visible to all later work.
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            VulkanCommandEncoder.memoryBarrier(cb, stack);
+        if (layer == LayerMode.OPAQUE) {
+            // Everything nvidium wrote is visible to all later work, starting with the rest of the game's pass.
+            fullBarrier(outsideRendering());
+            insideRendering();
         }
-        layerOpen = false;
+        layer = null;
+        target = null;
+        rendering = false;
     }
 
     @Override
@@ -462,9 +452,9 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
     // ---------------------------------------------------------------- textures
 
     @Override
-    public void bindTexture(int slot, GpuTextureView texture, GpuSampler sampler) {
+    public void bindTexture(int slot, GpuTextureView texture, @Nullable GpuSampler sampler) {
         textureViews[slot] = ((VulkanGpuTextureView) texture).vkImageView();
-        textureSamplers[slot] = ((VulkanGpuSampler) sampler).vkSampler();
+        textureSamplers[slot] = sampler == null ? 0 : ((VulkanGpuSampler) sampler).vkSampler();
     }
 
     @Override
@@ -513,7 +503,7 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
                             .dstBinding(slot)
                             .dstArrayElement(0)
                             .descriptorCount(1)
-                            .descriptorType(VK12.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                            .descriptorType(VkPipelineFactory.descriptorType(slot))
                             .pImageInfo(image);
                 }
             }
@@ -525,8 +515,10 @@ public final class VkRenderBackend implements IRenderBackend, AutoCloseable {
 
     private VkCommandBuffer bindGraphics(IShader shader) {
         VkCommandBuffer cb = insideRendering();
-        var state = new VkPipelineFactory.GraphicsState(
-                layerColourFormat, layerDepthFormat, layerTranslucent && !occlusionRaster, occlusionRaster);
+        if (layer == null) {
+            throw new IllegalStateException("nvidium: draw outside beginLayer/endLayer");
+        }
+        var state = new VkPipelineFactory.GraphicsState(target().subpass(), layer, occlusionRaster);
         VK12.vkCmdBindPipeline(cb, VK12.VK_PIPELINE_BIND_POINT_GRAPHICS, ((VkShader) shader).graphicsPipeline(state));
         pushDescriptors(cb, VK12.VK_PIPELINE_BIND_POINT_GRAPHICS, true);
         return cb;

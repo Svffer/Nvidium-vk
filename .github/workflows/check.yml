@@ -26,7 +26,7 @@ jobs:
       # Tools pinned in mise.toml (hk, betterleaks, typos, rumdl, shellcheck, ruff, ast-grep, jq, agnix)
       - uses: jdx/mise-action@v3
 
-      # The shader check resolves `#moj_import <sodium:...>` from the extracted Sodium jar
-      - run: ./gradlew --no-daemon -q extractSodium
+      # The shader check resolves imports of Sodium's and Minecraft's shaders from their jars
+      - run: ./gradlew --no-daemon -q createMinecraftArtifacts extractSodium
 
       - run: mise run check

@@ -6,12 +6,12 @@ language: Java
 severity: error
 message: OpenGL API used outside the GL backend
 note: |
-  Import org.lwjgl.opengl.* / com.mojang.blaze3d.opengl.* only under
+  Import org.lwjgl.opengl.* / com.mojang.renderpearl.backend.opengl.* only under
   src/main/java/me/cortex/nvidium/backend/gl/ or src/main/java/me/cortex/nvidium/mixin/minecraft/gl/.
   Add the operation you need to IRenderBackend and implement it in GlRenderBackend instead.
 rule:
   kind: import_declaration
-  regex: '\b(org\.lwjgl\.opengl|com\.mojang\.blaze3d\.opengl)\.'
+  regex: '\b(org\.lwjgl\.opengl|com\.mojang\.renderpearl\.backend\.opengl)\.'
 files:
   - "src/main/java/**/*.java"
 ignores:

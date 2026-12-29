@@ -1,7 +1,7 @@
 #version 460
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 
-#moj_import <nvidium:vk/scene.glsl>
+#import <nvidium:vk/scene.glsl>
 
 layout(local_size_x = 32) in;
 

@@ -1,58 +1,47 @@
 package me.cortex.nvidium.renderers;
 
-import static me.cortex.nvidium.backend.ShaderType.*;
-
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.blaze3d.textures.FilterMode;
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import me.cortex.nvidium.backend.IDeviceMappedBuffer;
 import me.cortex.nvidium.backend.IRenderBackend;
 import me.cortex.nvidium.backend.IShader;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.backend.NvidiumShader;
-import me.cortex.nvidium.sodiumCompat.ShaderLoader;
 import net.caffeinemc.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.ShaderDefines;
 
 public class TranslucentTerrainRasterizer extends Phase {
-    private final IShader shader;
+    private final TerrainPrograms programs;
 
     public TranslucentTerrainRasterizer(IRenderBackend backend) {
         super(backend);
-        this.shader = backend.createShader()
-                .named("terrain_translucent")
-                .addSource(TASK, ShaderLoader.parse(backend.shaderSource(NvidiumShader.TRANSLUCENT_TASK)))
-                .addSource(MESH, ShaderLoader.parse(backend.shaderSource(NvidiumShader.TRANSLUCENT_MESH)))
-                .addSource(
-                        FRAGMENT,
-                        ShaderLoader.parse(
-                                backend.shaderSource(NvidiumShader.TERRAIN_FRAG),
-                                ShaderDefines.builder().define("TRANSLUCENT_PASS")))
-                .compile();
+        this.programs = new TerrainPrograms(
+                backend, "terrain_translucent", NvidiumShader.TRANSLUCENT_TASK, NvidiumShader.TRANSLUCENT_MESH);
     }
 
     // Translucency is rendered in a very cursed and incorrect way
     // it hijacks the unassigned indirect command dispatch and uses that to dispatch the translucent chunks as well
     public void raster(
-            TerrainRenderPass pass, int regionCount, IDeviceMappedBuffer commandBuffer, GpuSampler terrainSampler) {
-        GpuTextureView blockTexture = pass.getAtlas();
-        GpuTextureView lightTexture = Minecraft.getInstance().gameRenderer.lightmap();
-
-        backend.bindTexture(0, blockTexture, terrainSampler);
-        backend.bindTexture(1, lightTexture, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+            TerrainRenderPass pass,
+            RenderPass renderPass,
+            LayerMode mode,
+            boolean waterMask,
+            int regionCount,
+            IDeviceMappedBuffer commandBuffer,
+            GpuSampler terrainSampler) {
+        IShader shader = programs.bind(pass, renderPass, mode, waterMask, terrainSampler);
 
         timing.marker();
         backend.drawMeshTasksIndirect(shader, commandBuffer, 0, regionCount);
         timing.marker();
-        timing.tick();
+        if (!mode.isOit() || mode == LayerMode.OIT_ACCUMULATE) {
+            timing.tick(); // the order-independent stages of a frame make up one sample
+        }
 
-        backend.unbindTexture(0);
-        backend.unbindTexture(1);
+        programs.unbind();
     }
 
     public void delete() {
         super.delete();
-        shader.delete();
+        programs.delete();
     }
 }

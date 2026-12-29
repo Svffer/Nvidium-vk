@@ -1,6 +1,6 @@
 package me.cortex.nvidium.backend.vk;
 
-import com.mojang.blaze3d.systems.GpuDevice;
+import com.mojang.renderpearl.api.device.GpuDevice;
 import java.nio.ByteBuffer;
 import java.nio.LongBuffer;
 import me.cortex.nvidium.Nvidium;

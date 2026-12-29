@@ -39,7 +39,7 @@ import net.neoforged.neoforge.common.NeoForge;
  *                           regions get evicted, the arena grows) and log nvidium's memory every 10 s
  *   nvidium.bench.stress    during warm-up: resize the window (5 s), restore it (9 s), toggle fullscreen on
  *                           (13 s) and off (17 s), reload resource packs (21 s) — swapchain and render-target
- *                           recreation plus a full shader/renderer reload
+ *                           recreation plus a full shader/renderer reload; the value "windowed" leaves fullscreen out
  *
  * One second into measuring a screenshot of the main render target is written to
  * {@code screenshots/bench-<label>-rd<n>.png}, so runs on different backends can be compared visually.
@@ -63,7 +63,9 @@ public final class BenchHarness {
     private final long warmupNs = Long.getLong("nvidium.bench.warmup", 45) * NS;
     private final long maxWarmupNs = Long.getLong("nvidium.bench.maxWarmup", 600) * NS;
     private final long durationNs = Long.getLong("nvidium.bench.duration", 60) * NS;
-    private final boolean stress = Boolean.getBoolean("nvidium.bench.stress");
+    private final String stressMode = System.getProperty("nvidium.bench.stress", "");
+    private final boolean stress = !stressMode.isEmpty();
+    private final boolean stressFullscreen = !stressMode.equals("windowed");
     private final boolean f3 = Boolean.getBoolean("nvidium.bench.f3");
     private final boolean travel = Boolean.getBoolean("nvidium.bench.travel");
     private long lastTravelNs;
@@ -196,6 +198,10 @@ public final class BenchHarness {
     private void stressStep(Minecraft mc, long elapsedS) {
         long[] at = {5, 9, 13, 17, 21};
         if (stressStep >= at.length || elapsedS < at[stressStep]) return;
+        if (!stressFullscreen && (stressStep == 2 || stressStep == 3)) {
+            stressStep++;
+            return;
+        }
         var window = mc.getWindow();
         switch (stressStep++) {
             case 0 -> {
@@ -208,11 +214,11 @@ public final class BenchHarness {
             }
             case 2 -> {
                 Nvidium.LOGGER.info("[bench] stress: fullscreen on");
-                window.toggleFullScreen(); // applied by Minecraft.updateFullscreenIfChanged on the next frame
+                window.setFullscreen(true); // applied by Minecraft.updateFullscreenIfChanged on the next frame
             }
             case 3 -> {
                 Nvidium.LOGGER.info("[bench] stress: fullscreen off");
-                window.toggleFullScreen();
+                window.setFullscreen(false);
             }
             case 4 -> {
                 Nvidium.LOGGER.info("[bench] stress: reload resource packs");

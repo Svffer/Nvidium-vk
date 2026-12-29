@@ -1,8 +1,8 @@
 #version 460
 // Fragment stage of section_raster: the primitive id carries (visibility index << 8) | history bits.
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 
-#moj_import <nvidium:vk/scene.glsl>
+#import <nvidium:vk/scene.glsl>
 layout(early_fragment_tests) in;
 
 #ifdef DEBUG

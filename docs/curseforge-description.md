@@ -12,7 +12,7 @@ is maintained independently. Everything below describes this fork.
 
 ## What is different from the original Nvidium
 
-- **NeoForge instead of Fabric.** The original mod targets Fabric; Nvidium-vk is built for NeoForge 26.2
+- **NeoForge instead of Fabric.** The original mod targets Fabric; Nvidium-vk is built for NeoForge 26.4
   and the NeoForge build of Sodium.
 - **A Vulkan backend.** The original renders only through OpenGL with NVIDIA-specific extensions. Minecraft
   26.x can run on a Vulkan renderer, where those extensions do not exist; Nvidium-vk adds a second
@@ -28,16 +28,16 @@ is maintained independently. Everything below describes this fork.
 - An **NVIDIA graphics card, Turing (GTX 16xx / RTX 20xx) or newer**, with a current driver. Both
   backends need mesh shaders; the OpenGL backend also needs NVIDIA-only OpenGL extensions. The mod does
   not run on AMD or Intel graphics and disables itself there.
-- Minecraft **26.2** with **NeoForge 26.2.0.93**.
-- **Sodium 0.9.2+mc26.2** (NeoForge build), as a required dependency.
-- To use the Vulkan backend, select Vulkan in Minecraft's *Video Settings*. The mod `neoloadingvulkanfix`
-  is recommended there to avoid a start-up issue with NeoForge's loading screen.
+- Minecraft **26.4** or **26.4.1** with **NeoForge 26.4.1.7-beta**.
+- **Sodium 0.9.4+mc26.4** (NeoForge build), as a required dependency.
+- To use the Vulkan backend, select Vulkan in Minecraft's *Video Settings*. If the game fails to start
+  on Vulkan with NeoForge's early loading screen, set `earlyWindowControl = false` in `config/fml.toml`.
 
 ## Installation and use
 
 Put the Nvidium-vk jar into `mods/` next to Sodium. There is nothing to configure: at start-up the mod
 checks the graphics card and the active graphics backend and writes `Enabling Nvidium` (or the missing
-requirement) to the log. In the F3 debug screen the right column shows `Using nvidium renderer` together
+requirement) to the log. In the F3 debug screen the right column shows `Renderer: Nvidium-vk` together
 with the GPU time of each rendering pass. Nvidium-vk's own options (video memory limit, fog, translucency
 sorting, statistics) are on the *Nvidium* page of Sodium's video settings.
 
@@ -47,18 +47,17 @@ Measured on an RTX 3070 Laptop at 1600×900 with vsync off, same world and camer
 
 | Render distance | OpenGL, Sodium | OpenGL, Nvidium-vk | Vulkan, Sodium | Vulkan, Nvidium-vk |
 |---:|---:|---:|---:|---:|
-| 16 | 806 FPS | 850 FPS | 1444 FPS | 1380 FPS |
-| 24 | 673 FPS | 733 FPS | 997 FPS | 1086 FPS |
-| 32 | 588 FPS | 653 FPS | 752 FPS | 926 FPS |
+| 16 | 791 FPS | 938 FPS | 1500 FPS | 1418 FPS |
+| 24 | 573 FPS | 796 FPS | 1036 FPS | 1151 FPS |
+| 32 | 418 FPS | 693 FPS | 754 FPS | 948 FPS |
 
-With Distant Horizons (LOD radius 128, render distance 32): Vulkan with Sodium 286 FPS, with Nvidium-vk
-303 FPS. The mod is made for large render distances; at render distance 16 its fixed per-frame work does
+The mod is made for large render distances; on Vulkan at render distance 16 its fixed per-frame work does
 not pay off.
 
 ## Known limitations
 
 - NVIDIA graphics cards only, by design.
-- Pinned to NeoForge 26.2.0.93 and Sodium 0.9.2: the mod hooks into internals of both; other versions
+- Pinned to NeoForge 26.4.1.7-beta and Sodium 0.9.4: the mod hooks into internals of both; other versions
   are untested and may fail to load.
 - Shader packs (Iris) disable the mod, as in the original.
 - Changing the statistics level takes effect after a renderer reload.

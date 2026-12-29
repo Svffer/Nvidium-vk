@@ -1,10 +1,10 @@
 #version 460
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 #define SORTING_NETWORK_SIZE 256
 layout(local_size_x = (SORTING_NETWORK_SIZE>>1), local_size_y = 1 , local_size_z = 1) in;
 
-#moj_import <nvidium:vk/scene.glsl>
-#moj_import <nvidium:sorting/sorting_network.glsl>
+#import <nvidium:vk/scene.glsl>
+#import <nvidium:sorting/sorting_network.glsl>
 
 void populateSection(uint regionId, uint8_t sectionId) {
     ivec4 sectionHeader = sectionData[(regionId<<8)|uint(sectionId)].header;

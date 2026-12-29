@@ -1,17 +1,17 @@
 #version 460
 // Region visibility query: same boxes as region_raster, but clears the visibility byte first so the
 // fragment shader's write reports "seen this frame" for the CPU-side eviction heuristic.
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 #extension GL_EXT_mesh_shader : require
 
-#moj_import <nvidium:vk/scene.glsl>
+#import <nvidium:vk/scene.glsl>
 
 #define ADD_SIZE (0.1f/16)
 
 layout(local_size_x = 32) in;
 layout(triangles, max_vertices=32, max_primitives=48) out;
 
-#moj_import <nvidium:vk/occlusion/box_indices.glsl>
+#import <nvidium:vk/occlusion/box_indices.glsl>
 
 void main() {
     uint baseIdx = gl_WorkGroupID.x * 4;

@@ -78,7 +78,7 @@ neoForge {
                 systemProperties.put('nvidium.bench.f3', 'true')
             }
             if (project.hasProperty('benchStress')) {
-                systemProperties.put('nvidium.bench.stress', 'true')
+                systemProperties.put('nvidium.bench.stress', project.property('benchStress').toString()) // 'windowed': no fullscreen
             }
             if (project.hasProperty('nvidiumDisable')) {
                 systemProperties.put('nvidium.forceDisable', 'true')

@@ -1,8 +1,9 @@
 package me.cortex.nvidium.backend;
 
-import com.mojang.blaze3d.textures.GpuSampler;
-import com.mojang.blaze3d.textures.GpuTextureView;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Everything in nvidium that touches the GPU goes through this interface. There is exactly one
@@ -36,6 +37,9 @@ public interface IRenderBackend {
     }
 
     ITimestampQuerySet createTimestampQuerySet();
+
+    /** Whether shaders read attachments of earlier subpasses as {@code subpassInput} rather than as textures. */
+    boolean hasSubpassInputs();
 
     /** Resource location of this backend's version of a renderer shader (see {@link NvidiumShader}). */
     Identifier shaderSource(NvidiumShader shader);
@@ -75,16 +79,18 @@ public interface IRenderBackend {
     // ---------------------------------------------------------------- frame integration
 
     /**
-     * Called from the Sodium {@code renderLayer} hook in place of Sodium's terrain draw, with no Mojang
-     * render pass open. The backend owns the pass from here to {@link #endLayer}: GL opens a Mojang
-     * {@code RenderPass} on the two attachments and sets the fixed-function state nvidium expects
-     * (reverse-Z depth test, culling, blending for the translucent layer); Vulkan records its own dynamic
-     * rendering around the draws, so copies, barriers and dispatches can be interleaved with them.
+     * Called from the Sodium {@code renderLayer} hook in place of Sodium's terrain draw. The game has already
+     * begun a render pass on the layer's attachments, stays its owner and goes on drawing in it afterwards.
+     * nvidium's draws go straight into it with the fixed-function state of {@code mode} (reverse-Z depth
+     * test, culling, blending).
+     *
+     * <p>Copies, barriers and dispatches are possible in {@link LayerMode#OPAQUE} only: Vulkan leaves the
+     * pass for them and comes back for the next draw. The translucent modes may only draw.
      */
-    void beginLayer(GpuTextureView colour, GpuTextureView depth, boolean translucent);
+    void beginLayer(LayerMode mode);
 
-    /** Counterpart of {@link #beginLayer}; after it Mojang's own passes may be opened again. */
-    void endLayer(boolean translucent);
+    /** Counterpart of {@link #beginLayer}: hands the pass back to the game, open and with its contents intact. */
+    void endLayer();
 
     /**
      * Binds the scene uniform for the following nvidium draws and dispatches. Must be paired
@@ -104,7 +110,8 @@ public interface IRenderBackend {
 
     // ---------------------------------------------------------------- textures
 
-    void bindTexture(int slot, GpuTextureView texture, GpuSampler sampler);
+    /** @param sampler {@code null} for an attachment of an earlier subpass, which is read unfiltered */
+    void bindTexture(int slot, GpuTextureView texture, @Nullable GpuSampler sampler);
 
     void unbindTexture(int slot);
 

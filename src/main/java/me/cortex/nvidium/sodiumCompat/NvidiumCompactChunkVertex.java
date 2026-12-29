@@ -1,12 +1,11 @@
 package me.cortex.nvidium.sodiumCompat;
 
-import com.mojang.blaze3d.GpuFormat;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import com.mojang.renderpearl.api.GpuFormat;
 import net.caffeinemc.mods.sodium.api.util.ColorABGR;
 import net.caffeinemc.mods.sodium.api.util.ColorU8;
 import net.caffeinemc.mods.sodium.client.render.chunk.vertex.format.ChunkVertexEncoder;
 import net.caffeinemc.mods.sodium.client.render.chunk.vertex.format.ChunkVertexType;
-import net.minecraft.util.Mth;
 import org.lwjgl.system.MemoryUtil;
 
 public class NvidiumCompactChunkVertex implements ChunkVertexType {
@@ -68,8 +67,8 @@ public class NvidiumCompactChunkVertex implements ChunkVertexType {
     }
 
     private static int compactLight(int light) {
-        int sky = Mth.clamp((light >>> 16) & 0xFF, 8, 248);
-        int block = Mth.clamp((light >>> 0) & 0xFF, 8, 248);
+        int sky = Math.clamp((light >>> 16) & 0xFF, 8, 248);
+        int block = Math.clamp((light >>> 0) & 0xFF, 8, 248);
 
         return (block << 0) | (sky << 8);
     }

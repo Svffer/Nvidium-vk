@@ -1,8 +1,10 @@
 package me.cortex.nvidium;
 
-import com.mojang.blaze3d.textures.GpuSampler;
-import java.util.ArrayList;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import java.util.function.BiConsumer;
 import me.cortex.nvidium.backend.IRenderBackend;
+import me.cortex.nvidium.backend.LayerMode;
 import me.cortex.nvidium.config.TranslucencySortingLevel;
 import me.cortex.nvidium.managers.SectionManager;
 import me.cortex.nvidium.sodiumCompat.NvidiumCompactChunkVertex;
@@ -76,6 +78,7 @@ public class NvidiumWorldRenderer {
 
     public void renderFrame(
             TerrainRenderPass pass,
+            RenderPass renderPass,
             Viewport viewport,
             FogParameters fogParameters,
             ChunkRenderMatrices matrices,
@@ -83,7 +86,7 @@ public class NvidiumWorldRenderer {
             double y,
             double z,
             GpuSampler terrainSampler) {
-        renderPipeline.renderFrame(pass, viewport, fogParameters, matrices, x, y, z, terrainSampler);
+        renderPipeline.renderFrame(pass, renderPass, viewport, fogParameters, matrices, x, y, z, terrainSampler);
 
         while (sectionManager.terrainAreana.getUsedMB() > (max_geometry_memory - 100)) {
             renderPipeline.removeARegion();
@@ -96,8 +99,13 @@ public class NvidiumWorldRenderer {
         }
     }
 
-    public void renderTranslucent(TerrainRenderPass pass, GpuSampler terrainSampler) {
-        this.renderPipeline.renderTranslucent(pass, terrainSampler);
+    public void renderTranslucent(
+            TerrainRenderPass pass,
+            RenderPass renderPass,
+            LayerMode mode,
+            boolean waterMask,
+            GpuSampler terrainSampler) {
+        this.renderPipeline.renderTranslucent(pass, renderPass, mode, waterMask, terrainSampler);
     }
 
     public void deleteSection(RenderSection section) {
@@ -115,23 +123,20 @@ public class NvidiumWorldRenderer {
         }
     }
 
-    public void addDebugInfo(ArrayList<String> debugInfo) {
-        debugInfo.add("Using nvidium renderer: " + Nvidium.MOD_VERSION);
-        /*
-        debugInfo.add("Memory limit: " + max_geometry_memory + " mb");
-        debugInfo.add("Terrain Memory MB: " +);
-        debugInfo.add(String.format("Fragmentation: %.2f", sectionManager.terrainAreana.getFragmentation()*100));
-        debugInfo.add("Regions: " + sectionManager.getRegionManager().regionCount() + "/" + sectionManager.getRegionManager().maxRegions());
-         */
-        debugInfo.add("Mem" + (Nvidium.SUPPORTS_PERSISTENT_SPARSE_ADDRESSABLE_BUFFER ? "" : " (fallback)") + ": "
-                + (Nvidium.SUPPORTS_PERSISTENT_SPARSE_ADDRESSABLE_BUFFER
-                        ? this.sectionManager.terrainAreana.getAllocatedMB()
-                        : this.sectionManager.terrainAreana.getUsedMB())
-                + "/" + this.max_geometry_memory
-                + String.format(", F: %.2f", sectionManager.terrainAreana.getFragmentation() * 100));
-        debugInfo.add("Regions: " + sectionManager.getRegionManager().regionCount() + "/"
-                + sectionManager.getRegionManager().maxRegions());
-        this.renderPipeline.addDebugInfo(debugInfo);
+    public void addDebugInfo(BiConsumer<String, String> addFact) {
+        addFact.accept("Renderer", "Nvidium-vk " + Nvidium.MOD_VERSION);
+        addFact.accept(
+                "Mem" + (Nvidium.SUPPORTS_PERSISTENT_SPARSE_ADDRESSABLE_BUFFER ? "" : " (fallback)"),
+                (Nvidium.SUPPORTS_PERSISTENT_SPARSE_ADDRESSABLE_BUFFER
+                                ? this.sectionManager.terrainAreana.getAllocatedMB()
+                                : this.sectionManager.terrainAreana.getUsedMB())
+                        + "/" + this.max_geometry_memory
+                        + String.format(", F: %.2f", sectionManager.terrainAreana.getFragmentation() * 100));
+        addFact.accept(
+                "Regions",
+                sectionManager.getRegionManager().regionCount() + "/"
+                        + sectionManager.getRegionManager().maxRegions());
+        this.renderPipeline.addDebugInfo(addFact);
     }
 
     private void update_allowed_memory() {

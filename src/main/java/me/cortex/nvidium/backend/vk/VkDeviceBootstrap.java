@@ -1,34 +1,31 @@
 package me.cortex.nvidium.backend.vk;
 
-import com.mojang.blaze3d.systems.GpuDevice;
-import com.mojang.blaze3d.vulkan.VulkanBackend;
-import com.mojang.blaze3d.vulkan.VulkanDevice;
-import com.mojang.blaze3d.vulkan.VulkanPhysicalDevice;
-import com.mojang.blaze3d.vulkan.init.VulkanFeature;
-import com.mojang.blaze3d.vulkan.init.VulkanPNextStruct;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.backend.vulkan.VulkanFeatureSets;
+import com.mojang.renderpearl.backend.vulkan.VulkanPhysicalDevice;
+import com.mojang.renderpearl.backend.vulkan.init.FeatureSet;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanFeature;
+import com.mojang.renderpearl.backend.vulkan.init.VulkanPNextStruct;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import me.cortex.nvidium.Nvidium;
-import me.cortex.nvidium.mixin.minecraft.GpuDeviceAccessor;
 import me.cortex.nvidium.util.DevHooks;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.EXTConservativeRasterization;
 import org.lwjgl.vulkan.EXTMeshShader;
 import org.lwjgl.vulkan.KHRFragmentShaderBarycentric;
+import org.lwjgl.vulkan.KHRPushDescriptor;
 import org.lwjgl.vulkan.NVRepresentativeFragmentTest;
 import org.lwjgl.vulkan.VK12;
-import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR;
 import org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderFeaturesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceMeshShaderPropertiesEXT;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
 import org.lwjgl.vulkan.VkPhysicalDeviceRepresentativeFragmentTestFeaturesNV;
-import org.lwjgl.vulkan.VkPhysicalDeviceVulkan11Features;
-import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 
 /**
  * Device bootstrap. Mojang creates the {@code VkDevice} with a fixed set of
@@ -44,69 +41,49 @@ public final class VkDeviceBootstrap {
     private VkDeviceBootstrap() {}
 
     // --- feature structs ------------------------------------------------------------------------
-    private static final VulkanPNextStruct MESH_SHADER_FEATURES = new VulkanPNextStruct(
-            EXTMeshShader.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT,
-            VkPhysicalDeviceMeshShaderFeaturesEXT.SIZEOF);
-    private static final VulkanPNextStruct BARYCENTRIC_FEATURES = new VulkanPNextStruct(
-            KHRFragmentShaderBarycentric.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR,
-            VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR.SIZEOF);
-    private static final VulkanPNextStruct REPRESENTATIVE_FRAGMENT_TEST_FEATURES = new VulkanPNextStruct(
-            NVRepresentativeFragmentTest.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_REPRESENTATIVE_FRAGMENT_TEST_FEATURES_NV,
-            VkPhysicalDeviceRepresentativeFragmentTestFeaturesNV.SIZEOF);
+    private static final VulkanPNextStruct MESH_SHADER_FEATURES =
+            new VulkanPNextStruct(VkPhysicalDeviceMeshShaderFeaturesEXT.class);
+    private static final VulkanPNextStruct BARYCENTRIC_FEATURES =
+            new VulkanPNextStruct(VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR.class);
+    private static final VulkanPNextStruct REPRESENTATIVE_FRAGMENT_TEST_FEATURES =
+            new VulkanPNextStruct(VkPhysicalDeviceRepresentativeFragmentTestFeaturesNV.class);
 
     // --- required: without these the mesh-shader pipeline cannot be built --------------------------
-    private static final VulkanFeature TASK_SHADER =
-            new VulkanFeature(MESH_SHADER_FEATURES, "taskShader", VkPhysicalDeviceMeshShaderFeaturesEXT.TASKSHADER);
-    private static final VulkanFeature MESH_SHADER =
-            new VulkanFeature(MESH_SHADER_FEATURES, "meshShader", VkPhysicalDeviceMeshShaderFeaturesEXT.MESHSHADER);
-    private static final VulkanFeature BUFFER_DEVICE_ADDRESS = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT,
-            "bufferDeviceAddress",
-            VkPhysicalDeviceVulkan12Features.BUFFERDEVICEADDRESS);
-    private static final VulkanFeature STORAGE_BUFFER_8BIT = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT,
-            "storageBuffer8BitAccess",
-            VkPhysicalDeviceVulkan12Features.STORAGEBUFFER8BITACCESS);
-    private static final VulkanFeature SHADER_INT8 = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT, "shaderInt8", VkPhysicalDeviceVulkan12Features.SHADERINT8);
-    private static final VulkanFeature SCALAR_BLOCK_LAYOUT = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT,
-            "scalarBlockLayout",
-            VkPhysicalDeviceVulkan12Features.SCALARBLOCKLAYOUT);
-    private static final VulkanFeature STORAGE_BUFFER_16BIT = new VulkanFeature(
-            VulkanBackend.VK11_FEATURES_STRUCT,
-            "storageBuffer16BitAccess",
-            VkPhysicalDeviceVulkan11Features.STORAGEBUFFER16BITACCESS);
+    private static final VulkanFeature TASK_SHADER = new VulkanFeature(MESH_SHADER_FEATURES, "taskShader");
+    private static final VulkanFeature MESH_SHADER = new VulkanFeature(MESH_SHADER_FEATURES, "meshShader");
+    private static final VulkanFeature BUFFER_DEVICE_ADDRESS =
+            new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "bufferDeviceAddress");
+    private static final VulkanFeature STORAGE_BUFFER_8BIT =
+            new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "storageBuffer8BitAccess");
+    private static final VulkanFeature SHADER_INT8 =
+            new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "shaderInt8");
+    private static final VulkanFeature SCALAR_BLOCK_LAYOUT =
+            new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "scalarBlockLayout");
+    private static final VulkanFeature STORAGE_BUFFER_16BIT =
+            new VulkanFeature(VulkanFeatureSets.VK11_FEATURES_STRUCT, "storageBuffer16BitAccess");
     // The scene uniform block ends in uint16_t regionCount / uint8_t frameId (same packing as GL).
-    private static final VulkanFeature UNIFORM_8BIT = new VulkanFeature(
-            VulkanBackend.VK12_FEATURES_STRUCT,
-            "uniformAndStorageBuffer8BitAccess",
-            VkPhysicalDeviceVulkan12Features.UNIFORMANDSTORAGEBUFFER8BITACCESS);
-    private static final VulkanFeature UNIFORM_16BIT = new VulkanFeature(
-            VulkanBackend.VK11_FEATURES_STRUCT,
-            "uniformAndStorageBuffer16BitAccess",
-            VkPhysicalDeviceVulkan11Features.UNIFORMANDSTORAGEBUFFER16BITACCESS);
+    private static final VulkanFeature UNIFORM_8BIT =
+            new VulkanFeature(VulkanFeatureSets.VK12_FEATURES_STRUCT, "uniformAndStorageBuffer8BitAccess");
+    private static final VulkanFeature UNIFORM_16BIT =
+            new VulkanFeature(VulkanFeatureSets.VK11_FEATURES_STRUCT, "uniformAndStorageBuffer16BitAccess");
     private static final VulkanFeature SHADER_INT64 =
-            new VulkanFeature(VulkanBackend.VK10_FEATURES_STRUCT, "shaderInt64", VkPhysicalDeviceFeatures.SHADERINT64);
+            new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderInt64");
     private static final VulkanFeature SHADER_INT16 =
-            new VulkanFeature(VulkanBackend.VK10_FEATURES_STRUCT, "shaderInt16", VkPhysicalDeviceFeatures.SHADERINT16);
+            new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "shaderInt16");
     // No geometry shaders are used, but the glslang bundled with LWJGL's shaderc declares the SPIR-V
     // `Geometry` capability for gl_PrimitiveID in mesh and fragment shaders (newer glslang uses
     // MeshShadingEXT); the device must then have geometryShader enabled or vkCreateShaderModule fails.
-    private static final VulkanFeature GEOMETRY_SHADER = new VulkanFeature(
-            VulkanBackend.VK10_FEATURES_STRUCT, "geometryShader", VkPhysicalDeviceFeatures.GEOMETRYSHADER);
+    private static final VulkanFeature GEOMETRY_SHADER =
+            new VulkanFeature(VulkanFeatureSets.VK10_FEATURES_STRUCT, "geometryShader");
 
     // --- optional: optimisations of the occlusion raster, one shader each -----------------------------
-    private static final VulkanFeature FRAGMENT_SHADER_BARYCENTRIC = new VulkanFeature(
-            BARYCENTRIC_FEATURES,
-            "fragmentShaderBarycentric",
-            VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR.FRAGMENTSHADERBARYCENTRIC);
-    private static final VulkanFeature REPRESENTATIVE_FRAGMENT_TEST = new VulkanFeature(
-            REPRESENTATIVE_FRAGMENT_TEST_FEATURES,
-            "representativeFragmentTest",
-            VkPhysicalDeviceRepresentativeFragmentTestFeaturesNV.REPRESENTATIVEFRAGMENTTEST);
+    private static final VulkanFeature FRAGMENT_SHADER_BARYCENTRIC =
+            new VulkanFeature(BARYCENTRIC_FEATURES, "fragmentShaderBarycentric");
+    private static final VulkanFeature REPRESENTATIVE_FRAGMENT_TEST =
+            new VulkanFeature(REPRESENTATIVE_FRAGMENT_TEST_FEATURES, "representativeFragmentTest");
 
     private static @Nullable VkDeviceCapabilities capabilities;
+    private static boolean meshShaderEnabled;
     private static @Nullable VkRenderBackend backend;
 
     /** The capabilities recorded for the live Vulkan device, or {@code null} on other backends. */
@@ -115,13 +92,18 @@ public final class VkDeviceBootstrap {
     }
 
     /**
-     * Called by the mixin at the head of Mojang's private {@code createDevice(Collection, VulkanPhysicalDevice,
-     * Set)}; both collections are the mutable locals that go straight into {@code VkDeviceCreateInfo}.
+     * Called by the mixin at the head of Mojang's private {@code createDevice(FeatureSet, VulkanPhysicalDevice)}.
+     *
+     * @param mojang what the game enables
+     * @return the same plus what nvidium needs and the device has; this goes into {@code VkDeviceCreateInfo}
      */
-    public static void extendDeviceCreation(
-            VulkanPhysicalDevice physicalDevice, Collection<String> deviceExtensions, Set<VulkanFeature> features) {
+    public static FeatureSet extendDeviceCreation(VulkanPhysicalDevice physicalDevice, FeatureSet mojang) {
+        Set<String> deviceExtensions = new HashSet<>();
+        Set<VulkanFeature> features = new HashSet<>();
         List<String> missing = new ArrayList<>();
         boolean hasMeshExt = physicalDevice.hasDeviceExtension(EXTMeshShader.VK_EXT_MESH_SHADER_EXTENSION_NAME);
+        boolean hasPushDescriptorExt =
+                physicalDevice.hasDeviceExtension(KHRPushDescriptor.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
         boolean hasBarycentricExt = physicalDevice.hasDeviceExtension(
                 KHRFragmentShaderBarycentric.VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
         boolean hasRepresentativeExt = physicalDevice.hasDeviceExtension(
@@ -151,6 +133,9 @@ public final class VkDeviceBootstrap {
             } else {
                 missing.add(EXTMeshShader.VK_EXT_MESH_SHADER_EXTENSION_NAME);
             }
+            if (!hasPushDescriptorExt) {
+                missing.add(KHRPushDescriptor.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+            }
             List<VulkanFeature> optional = new ArrayList<>();
             if (hasBarycentricExt) optional.add(FRAGMENT_SHADER_BARYCENTRIC);
             if (hasRepresentativeExt) optional.add(REPRESENTATIVE_FRAGMENT_TEST);
@@ -167,8 +152,10 @@ public final class VkDeviceBootstrap {
                     missing.add(f.name());
                 }
             }
-            if (hasMeshExt && allRequired) {
+            meshShaderEnabled = hasMeshExt && hasPushDescriptorExt && allRequired;
+            if (meshShaderEnabled) {
                 deviceExtensions.add(EXTMeshShader.VK_EXT_MESH_SHADER_EXTENSION_NAME);
+                deviceExtensions.add(KHRPushDescriptor.VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
             }
 
             boolean barycentric = hasBarycentricExt && FRAGMENT_SHADER_BARYCENTRIC.get(supported);
@@ -202,6 +189,7 @@ public final class VkDeviceBootstrap {
                     limits,
                     List.copyOf(missing));
         }
+        return mojang.composite(new FeatureSet("nvidium", deviceExtensions, features));
     }
 
     /**
@@ -249,13 +237,8 @@ public final class VkDeviceBootstrap {
             Nvidium.initBackend(null);
             return;
         }
-        Set<String> enabled = Set.of();
-        if (((GpuDeviceAccessor) device).nvidium$getBackend() instanceof VulkanDevice vk) {
-            enabled = vk.getDeviceInfo().underlyingExtensions();
-        }
-        boolean meshEnabled = enabled.contains(EXTMeshShader.VK_EXT_MESH_SHADER_EXTENSION_NAME + " (D)");
         VkContext ctx = VkContext.from(device);
-        if (caps.meetsRequirements() && meshEnabled && ctx != null) {
+        if (caps.meetsRequirements() && meshShaderEnabled && ctx != null) {
             Nvidium.LOGGER.info(
                     "Vulkan device: VK_EXT_mesh_shader, bufferDeviceAddress, int64/int16/int8, 8/16-bit storage, "
                             + "scalarBlockLayout; optional: barycentric={}, representativeFragmentTest={}, "
@@ -278,7 +261,7 @@ public final class VkDeviceBootstrap {
             Nvidium.LOGGER.warn(
                     "Not all requirements met for nvidium on Vulkan, missing: {}{}",
                     caps.missing(),
-                    meshEnabled ? "" : " (VK_EXT_mesh_shader not enabled on the device)");
+                    meshShaderEnabled ? "" : " (VK_EXT_mesh_shader not enabled on the device)");
             Nvidium.initBackend(null);
         }
     }

@@ -1,11 +1,11 @@
 #version 460
 //Temporal task shader: sections that became visible this frame (sectionIndices .z)
-#moj_import <nvidium:vk/common.glsl>
+#import <nvidium:vk/common.glsl>
 #extension GL_EXT_mesh_shader : require
 #extension GL_ARB_shader_draw_parameters : require
 
-#moj_import <nvidium:vk/scene.glsl>
-#moj_import <nvidium:vk/terrain/task_common.glsl>
+#import <nvidium:vk/scene.glsl>
+#import <nvidium:vk/terrain/task_common.glsl>
 
 layout(local_size_x=1) in;
 

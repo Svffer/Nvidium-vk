@@ -13,18 +13,24 @@
 #endif
 
 layout(binding = 0) uniform sampler2D tex_diffuse;
+#ifndef OIT_ALPHA_ONLY
 layout(binding = 1) uniform sampler2D tex_light;
-
-#moj_import <nvidium:occlusion/scene.glsl>
-#moj_import <nvidium:terrain/vertex_format/vertex_format.glsl>
-
-#ifdef RENDER_FOG
-#define USE_FOG
-#moj_import <sodium:include/fog.glsl>
 #endif
 
+#import <nvidium:occlusion/scene.glsl>
+#import <nvidium:terrain/vertex_format/vertex_format.glsl>
+#import <minecraft:include/oit.glsl>
 
-layout(location = 0) out vec4 colour;
+#ifdef RENDER_FOG
+#import <nvidium:terrain/fog.glsl>
+#endif
+#ifdef CHECK_WATER_MASK
+uniform sampler2D WaterMaskSampler;
+#endif
+
+#ifndef OIT_ALPHA_ONLY
+layout(location = 0) out vec4 fragColour;
+#endif
 #ifndef USE_NV_FRAGMENT_SHADER_BARYCENTRIC
 layout(location = 1) in Interpolants {
     #ifdef RENDER_FOG
@@ -57,7 +63,7 @@ void applyFog(inout vec4 colour) {
     vec3 pos = clip.xyz/clip.w;
     vec2 v_FragDistance = getFragDistance(pos);
 #endif
-    colour = _linearFog(colour, v_FragDistance, fogColour, environmentFog, renderFog, 1.0);
+    colour.rgb = foggedColour(colour.rgb, v_FragDistance);
 }
 #endif
 
@@ -79,7 +85,7 @@ vec4 sampleNearest(vec2 uv, vec2 du, vec2 dv, vec2 texelScreenSize) {
 vec4 sampleRGSS(vec2 uv, vec2 du, vec2 dv, vec2 texelScreenSize) {
     float maxTexelSize = max(texelScreenSize.x, texelScreenSize.y);
 
-    float minPixelSize = min(texelSize.x, texelSize.y);
+    float minPixelSize = min(float(texelSize.x), float(texelSize.y));
 
     float transitionStart = minPixelSize * 1.0;
     float transitionEnd = minPixelSize * 2.0;
@@ -136,12 +142,20 @@ void main() {
         vec2 dv = dFdy(uv);
     #endif
         vec2 texelScreenSize = sqrt(du * du + dv * dv);
-        colour = useRGSS() ? sampleRGSS(uv, du, dv, texelScreenSize) : sampleNearest(uv, du, dv, texelScreenSize);
+        vec4 colour = useRGSS() ? sampleRGSS(uv, du, dv, texelScreenSize) : sampleNearest(uv, du, dv, texelScreenSize);
 
-    uint alphaCutoff = rawVertexAlphaCutoff(V0);
-    if (colour.a < getVertexAlphaCutoff(alphaCutoff)) {
+    if (colour.a < ALPHA_CUTOUT) {
         discard;
     }
+    #ifdef CHECK_WATER_MASK
+    if (gl_FragCoord.z <= texelFetch(WaterMaskSampler, ivec2(gl_FragCoord.xy), 0).r) {
+        discard;
+    }
+    #endif
+
+    #ifdef OIT_ALPHA_ONLY
+        executeAlphaOnlyPhase(gl_FragCoord.z, colour.a);
+    #else
 
     #ifdef USE_NV_FRAGMENT_SHADER_BARYCENTRIC
         computeOutputColour(colour.rgb);
@@ -151,5 +165,12 @@ void main() {
 
     #ifdef RENDER_FOG
         applyFog(colour);
+    #endif
+
+    #ifdef OIT_ACCUMULATE
+        colour = sampleColorForAccumulation(colour);
+    #endif
+
+        fragColour = colour;
     #endif
 }
