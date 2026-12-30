@@ -120,7 +120,7 @@ def main():
     defines = args.defines if args.defines is not None else DEFAULT_DEFINES
     jars = {
         "sodium": find_jar(args.sodium, "sodium", "*.jar"),
-        "minecraft": find_jar(args.minecraft, "moddev", "artifacts", "minecraft-patched-*-merged.jar"),
+        "minecraft": find_jar(args.minecraft, "moddev", "artifacts", "minecraft-patched-*.jar"),
     }
 
     entries = sorted(
